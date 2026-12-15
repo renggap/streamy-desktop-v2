@@ -12,7 +12,6 @@ export const id: Record<TranslationKey, string> = {
   statusLive: "Mengudara",
   statusReconnecting: "Menyambung ulang (percobaan {attempt})…",
   statusError: "Berhenti karena galat",
-  statusStopping: "Menghentikan…",
 
   // On-air panel
   btnGoLive: "Mulai siaran",
@@ -20,7 +19,6 @@ export const id: Record<TranslationKey, string> = {
   btnCancel: "Batal",
   btnRetry: "Coba lagi",
   btnDismiss: "Tutup",
-  statOnAir: "Mengudara",
   statSent: "Terkirim",
   statQuality: "Kualitas",
   qualityValue: "{bitrate} kbps · {rate} kHz · {channels}",
@@ -30,7 +28,6 @@ export const id: Record<TranslationKey, string> = {
   reconnectingHint: "Koneksi terputus. Mikrofon tetap aktif; audio berlanjut begitu server merespons.",
   droppedHint: "Jaringan lebih lambat dari siaran. Coba bitrate yang lebih rendah.",
   profileLabel: "Server",
-  profileNone: "Belum ada server",
   btnAddServer: "Tambah server",
   btnManageServers: "Kelola server",
   needProfileHint: "Masukkan detail server SHOUTcast atau AzuraCast Anda untuk mulai siaran.",
@@ -62,7 +59,6 @@ export const id: Record<TranslationKey, string> = {
   toastTitleFailed: "Gagal memperbarui judul di server.",
   toastTitleQueued: "Judul disimpan. Akan dikirim saat mengudara.",
   savedTitlesTitle: "Judul tersimpan",
-  savedTitlesHint: "Maksimal 10. Klik satu untuk mengirimnya seketika. Judul yang disematkan tidak akan diganti.",
   savedTitlesEmpty: "Judul yang Anda kirim disimpan di sini untuk dipakai lagi dengan satu klik.",
   btnUseTitle: "Kirim judul ini",
   btnRemoveTitle: "Hapus judul tersimpan",
@@ -142,7 +138,6 @@ export const id: Record<TranslationKey, string> = {
   toastServerDeleted: "Server dihapus.",
 
   // Settings
-  settingsTitle: "Pengaturan",
   sectionGeneral: "Umum",
   sectionBroadcast: "Siaran",
   sectionStartup: "Saat menyala",
@@ -157,7 +152,6 @@ export const id: Record<TranslationKey, string> = {
   btnOpenLogs: "Buka folder log",
   btnLameNotice: "Lisensi LAME",
   aboutVersion: "Versi {version} · LAME {lame}",
-  btnClose: "Tutup",
   btnBack: "Kembali",
   toastSettingsSaved: "Pengaturan disimpan.",
   closeHint: "Menutup jendela saat mengudara tetap menjalankan siaran di system tray.",

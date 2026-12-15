@@ -37,7 +37,8 @@ fn test_fixture_silence_mp3_has_valid_header() {
     let bytes = include_bytes!("fixtures/silence.mp3");
     assert!(!bytes.is_empty());
     // silence.mp3 begins with an ID3v2 header and has its first audio frame at offset 0x2C (ff fb 40 c0)
-    let frame_offset = find_first_mp3_frame(bytes).expect("Expected MP3 audio frame in silence.mp3");
+    let frame_offset =
+        find_first_mp3_frame(bytes).expect("Expected MP3 audio frame in silence.mp3");
     assert!(is_valid_mp3_sync(&bytes[frame_offset..]));
 }
 
@@ -59,8 +60,12 @@ fn test_every_legal_audio_config_encodes_and_flushes() {
 
         for &rate in valid_rates {
             for &mono in &channel_options {
-                let mut encoder = Mp3Encoder::new(rate, bitrate, mono)
-                    .unwrap_or_else(|e| panic!("Failed to init encoder for {}kbps {}Hz mono={}: {:?}", bitrate, rate, mono, e));
+                let mut encoder = Mp3Encoder::new(rate, bitrate, mono).unwrap_or_else(|e| {
+                    panic!(
+                        "Failed to init encoder for {}kbps {}Hz mono={}: {:?}",
+                        bitrate, rate, mono, e
+                    )
+                });
 
                 assert_eq!(encoder.out_sample_rate_hz(), rate);
                 assert_eq!(encoder.channels(), if mono { 1 } else { 2 });
@@ -113,7 +118,10 @@ fn test_every_legal_audio_config_encodes_and_flushes() {
     // 6 (high bitrates 32, 48, 64, 96, 128, 192) * 4 rates * 2 channels = 48
     // Total = 56 legal configurations
     assert_eq!(combinations_tested, 56);
-    println!("Successfully tested all {} legal MP3 configurations!", combinations_tested);
+    println!(
+        "Successfully tested all {} legal MP3 configurations!",
+        combinations_tested
+    );
 }
 
 #[test]

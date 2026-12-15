@@ -38,7 +38,9 @@ fn test_uvox_client_handshake_send_metadata_and_close() {
 
     let server_thread = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("Accept failed");
-        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
 
         // 1) 0x1009 Cipher
         let (c, t, p) = read_msg(&mut stream);
@@ -144,7 +146,9 @@ fn test_icecast_client_sends_audio_verbatim_and_title_via_admin() {
 
     let server_thread = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("Accept failed");
-        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
 
         // Read HTTP request headers
         let mut req_header = Vec::new();
@@ -163,17 +167,23 @@ fn test_icecast_client_sends_audio_verbatim_and_title_via_admin() {
         // relay the metadata blocks to listeners as audio.
         assert!(!req_str.contains("icy-metaint"));
 
-        stream.write_all(b"HTTP/1.0 200 OK\r\n\r\n").expect("write 200 OK");
+        stream
+            .write_all(b"HTTP/1.0 200 OK\r\n\r\n")
+            .expect("write 200 OK");
         stream.flush().unwrap();
 
         // Audio arrives byte-for-byte, with nothing spliced in.
         let mut audio_buf = vec![0u8; 8192];
-        stream.read_exact(&mut audio_buf).expect("read 8192 audio bytes");
+        stream
+            .read_exact(&mut audio_buf)
+            .expect("read 8192 audio bytes");
         assert!(audio_buf.iter().all(|&b| b == 0xAA));
 
         // The title goes out-of-band on a second connection.
         let (mut admin, _) = listener.accept().expect("admin accept failed");
-        admin.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        admin
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         let mut req = Vec::new();
         while admin.read_exact(&mut buf).is_ok() {
             req.push(buf[0]);
@@ -183,7 +193,10 @@ fn test_icecast_client_sends_audio_verbatim_and_title_via_admin() {
         }
         let req = String::from_utf8_lossy(&req);
         assert!(req.starts_with("GET /admin/metadata?mode=updinfo"), "{req}");
-        assert!(req.contains("mount=%2Flive&song=Icecast%20Test%20Title"), "{req}");
+        assert!(
+            req.contains("mount=%2Flive&song=Icecast%20Test%20Title"),
+            "{req}"
+        );
         admin.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
     });
 

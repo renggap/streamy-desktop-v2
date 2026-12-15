@@ -6,19 +6,19 @@
 //! steady stream instead of starving the server. With no taps and nothing
 //! playing the thread idles.
 
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
-use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 
 use crate::audio::decoder::{probe_file, FileDecoder, PLAYER_CHANNELS, PLAYER_RATE};
 use crate::audio::resample::CaptureConverter;
 use crate::audio::source::{AudioSource, FrameCallback};
 
-pub const BLOCK_FRAMES: usize = 960;
+const BLOCK_FRAMES: usize = 960;
 const BLOCK: Duration = Duration::from_millis(20);
 const IDLE_POLL: Duration = Duration::from_millis(40);
 /// Behind schedule by more than this (a slow disk, a suspended laptop): resync
@@ -31,8 +31,8 @@ const RESTART_THRESHOLD_SECS: f64 = 3.0;
 const EMIT_FRAMES: usize = 1024;
 
 /// Receives each rendered block: interleaved f32, `PLAYER_RATE`, `PLAYER_CHANNELS`.
-pub type PlayerTap = Box<dyn FnMut(&[f32]) + Send>;
-pub type PlayerEventFn = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
+type PlayerTap = Box<dyn FnMut(&[f32]) + Send>;
+type PlayerEventFn = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Track {
@@ -213,7 +213,9 @@ impl PlaylistPlayer {
     pub fn move_track(&self, id: u64, to: usize) {
         {
             let mut inner = self.inner.lock();
-            let Some(from) = inner.index_of(id) else { return };
+            let Some(from) = inner.index_of(id) else {
+                return;
+            };
             let t = inner.queue.remove(from);
             let to = to.min(inner.queue.len());
             inner.queue.insert(to, t);
@@ -236,11 +238,17 @@ impl PlaylistPlayer {
 
     pub fn status(&self) -> PlayerStatus {
         let inner = self.inner.lock();
-        let current = inner.current.and_then(|id| inner.queue.iter().find(|t| t.id == id));
+        let current = inner
+            .current
+            .and_then(|id| inner.queue.iter().find(|t| t.id == id));
         PlayerStatus {
             state: inner.state,
             current_id: inner.current,
-            position_secs: inner.decoder.as_ref().map(|d| d.position_secs()).unwrap_or(0.0),
+            position_secs: inner
+                .decoder
+                .as_ref()
+                .map(|d| d.position_secs())
+                .unwrap_or(0.0),
             duration_secs: inner
                 .decoder
                 .as_ref()
@@ -253,7 +261,9 @@ impl PlaylistPlayer {
 
     pub fn current_track(&self) -> Option<Track> {
         let inner = self.inner.lock();
-        inner.current.and_then(|id| inner.queue.iter().find(|t| t.id == id).cloned())
+        inner
+            .current
+            .and_then(|id| inner.queue.iter().find(|t| t.id == id).cloned())
     }
 
     /// Play `id`, or resume / start the current (else first) track.
@@ -272,7 +282,11 @@ impl PlaylistPlayer {
                     if inner.state == PlayState::Playing {
                         return Ok(());
                     }
-                    match inner.current.filter(|c| inner.index_of(*c).is_some()).or(inner.queue.first().map(|t| t.id)) {
+                    match inner
+                        .current
+                        .filter(|c| inner.index_of(*c).is_some())
+                        .or(inner.queue.first().map(|t| t.id))
+                    {
                         Some(id) => id,
                         None => return Err("playlist_empty".into()),
                     }
@@ -353,7 +367,11 @@ impl PlaylistPlayer {
             if inner.queue.is_empty() {
                 return Err("playlist_empty".into());
             }
-            let pos = inner.decoder.as_ref().map(|d| d.position_secs()).unwrap_or(0.0);
+            let pos = inner
+                .decoder
+                .as_ref()
+                .map(|d| d.position_secs())
+                .unwrap_or(0.0);
             match inner.current.and_then(|c| inner.index_of(c)) {
                 Some(i) if pos > RESTART_THRESHOLD_SECS || i == 0 => (inner.queue[i].id, true),
                 Some(i) => (inner.queue[i - 1].id, false),
@@ -379,7 +397,11 @@ impl PlaylistPlayer {
     }
 
     pub fn set_volume(&self, volume: f32) -> f32 {
-        let v = if volume.is_finite() { volume.clamp(0.0, 2.0) } else { 1.0 };
+        let v = if volume.is_finite() {
+            volume.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
         self.inner.lock().volume = v;
         v
     }
@@ -562,7 +584,8 @@ impl AudioSource for PlayerSource {
     fn start(&mut self, mut on_frame: FrameCallback) -> Result<(), String> {
         self.stop();
         let out_channels = if self.mono { 1 } else { 2 };
-        let mut converter = CaptureConverter::new(PLAYER_RATE, PLAYER_CHANNELS, self.sample_rate, out_channels)?;
+        let mut converter =
+            CaptureConverter::new(PLAYER_RATE, PLAYER_CHANNELS, self.sample_rate, out_channels)?;
         let slice = EMIT_FRAMES * out_channels;
         let mut buffer: Vec<i16> = Vec::with_capacity(slice * 2);
         let mut alive = true;
@@ -637,7 +660,10 @@ mod tests {
 
         player.play(None).unwrap();
         assert_eq!(player.status().state, PlayState::Playing);
-        assert!(wait_for(|| player.status().state == PlayState::Stopped, 3_000));
+        assert!(wait_for(
+            || player.status().state == PlayState::Stopped,
+            3_000
+        ));
         assert_eq!(*started.lock(), vec!["one".to_string(), "two".to_string()]);
         player.shutdown();
     }
@@ -657,7 +683,10 @@ mod tests {
             g.0 += 1;
             g.1 = g.1.max(block.iter().fold(0.0f32, |m, s| m.max(s.abs())));
         }));
-        assert!(wait_for(|| peak.lock().0 >= 5, 1_000), "a tap keeps the clock running");
+        assert!(
+            wait_for(|| peak.lock().0 >= 5, 1_000),
+            "a tap keeps the clock running"
+        );
         assert_eq!(peak.lock().1, 0.0, "stopped player renders silence");
 
         player.play(None).unwrap();
@@ -692,10 +721,16 @@ mod tests {
 
         player.set_play_mode(PlayMode::RepeatOne);
         player.play(Some(added[1].id)).unwrap();
-        assert!(wait_for(|| started.lock().len() >= 3, 3_000), "track two replays");
+        assert!(
+            wait_for(|| started.lock().len() >= 3, 3_000),
+            "track two replays"
+        );
         player.shutdown();
         let titles = started.lock().clone();
-        assert!(titles.iter().all(|t| t == "two"), "never advances: {titles:?}");
+        assert!(
+            titles.iter().all(|t| t == "two"),
+            "never advances: {titles:?}"
+        );
         assert!(titles.len() >= 3);
     }
 
@@ -713,7 +748,10 @@ mod tests {
         assert_eq!(player.status().play_mode, PlayMode::PlayOnce);
         player.set_play_mode(PlayMode::Loop);
         player.play(None).unwrap();
-        assert!(wait_for(|| started.lock().len() >= 4, 3_000), "list keeps looping");
+        assert!(
+            wait_for(|| started.lock().len() >= 4, 3_000),
+            "list keeps looping"
+        );
         player.shutdown();
         assert_eq!(*started.lock(), ["one", "two", "one", "two"]);
     }
@@ -778,7 +816,10 @@ mod tests {
         assert_eq!(player.status().current_id, Some(ids[0]));
 
         player.move_track(ids[0], 5);
-        assert_eq!(player.tracks().iter().map(|t| t.id).collect::<Vec<_>>(), vec![ids[1], ids[0]]);
+        assert_eq!(
+            player.tracks().iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![ids[1], ids[0]]
+        );
         player.remove(ids[0]);
         assert_eq!(player.status().state, PlayState::Stopped);
         assert_eq!(player.status().current_id, None);

@@ -1,11 +1,11 @@
 //! AudioPipeline: glues AudioSource -> software gain -> LevelTap -> Mp3Encoder -> StreamTransport / StreamSink.
 //! Operates on the audio thread with lock-free/mutex-guarded frame boundaries.
 
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use parking_lot::Mutex;
 
 use crate::audio::sink::StreamSink;
 use crate::audio::source::AudioSource;
@@ -23,7 +23,7 @@ const WATCHDOG_TICK_MS: u64 = 250;
 pub type LevelFeedFn = Arc<dyn Fn(LevelSnapshot) + Send + Sync>;
 /// Called (off the audio thread) with a reason code when capture can't continue:
 /// `mic_busy` (persistent short reads) or `mic_lost` (callbacks stopped).
-pub type MicBusyFn = Arc<dyn Fn(String) + Send + Sync>;
+type MicBusyFn = Arc<dyn Fn(String) + Send + Sync>;
 
 pub struct AudioPipeline {
     capture: Box<dyn AudioSource>,
@@ -32,7 +32,6 @@ pub struct AudioPipeline {
     active_sink: Arc<Mutex<Option<Box<dyn StreamSink>>>>,
     pending_sink: Arc<Mutex<Option<Box<dyn StreamSink>>>>,
     stop_sink_requested: Arc<AtomicBool>,
-    mic_gain: Arc<Mutex<f32>>,
     on_mic_busy: MicBusyFn,
     level_feed: Option<LevelFeedFn>,
     running: Arc<AtomicBool>,
@@ -46,7 +45,6 @@ impl AudioPipeline {
         encoder: Mp3Encoder,
         transport: Option<Arc<StreamTransport>>,
         sink: Option<Box<dyn StreamSink>>,
-        initial_gain: f32,
         on_mic_busy: MicBusyFn,
         level_feed: Option<LevelFeedFn>,
     ) -> Self {
@@ -57,17 +55,12 @@ impl AudioPipeline {
             active_sink: Arc::new(Mutex::new(sink)),
             pending_sink: Arc::new(Mutex::new(None)),
             stop_sink_requested: Arc::new(AtomicBool::new(false)),
-            mic_gain: Arc::new(Mutex::new(initial_gain)),
             on_mic_busy,
             level_feed,
             running: Arc::new(AtomicBool::new(false)),
             capture_failed: Arc::new(AtomicBool::new(false)),
             watchdog: None,
         }
-    }
-
-    pub fn set_gain(&self, gain: f32) {
-        *self.mic_gain.lock() = gain;
     }
 
     pub fn arm_record(&self, new_sink: Box<dyn StreamSink>) {
@@ -97,7 +90,6 @@ impl AudioPipeline {
         let active_sink = self.active_sink.clone();
         let pending_sink = self.pending_sink.clone();
         let stop_sink_requested = self.stop_sink_requested.clone();
-        let mic_gain = self.mic_gain.clone();
         let on_mic_busy = self.on_mic_busy.clone();
         let level_feed = self.level_feed.clone();
         let running = self.running.clone();
@@ -152,30 +144,19 @@ impl AudioPipeline {
                 consecutive_short_reads = 0;
             }
 
-            // 3) Apply software mic gain in-place
-            let mut pcm = raw_pcm.to_vec();
-            let gain = *mic_gain.lock();
-            if gain != 1.0 {
-                for sample in &mut pcm {
-                    let amplified = (*sample as f32 * gain) as i32;
-                    *sample = amplified.clamp(-32768, 32767) as i16;
-                }
-            }
-
-            // 4) Pre-encoder LevelTap
+            // 3) Pre-encoder LevelTap (mic gain is applied by the input switch)
             if let Some(ref feed) = level_feed {
                 let snapshot = LevelSnapshot {
-                    samples: Vec::new(),
-                    rms_db: LevelTap::rms_db(&pcm),
-                    peak_db: LevelTap::peak_db(&pcm),
+                    rms_db: LevelTap::rms_db(raw_pcm),
+                    peak_db: LevelTap::peak_db(raw_pcm),
                 };
                 feed(snapshot);
             }
 
-            // 5) Encode frame with LAME
+            // 4) Encode frame with LAME
             let frames = {
                 let mut enc = encoder.lock();
-                enc.encode(&pcm).unwrap_or_default()
+                enc.encode(raw_pcm).unwrap_or_default()
             };
 
             // 6) Send to transport if streaming
@@ -185,11 +166,11 @@ impl AudioPipeline {
                 }
             }
 
-            // 7) Pass to active sink if recording
+            // 5) Pass to active sink if recording
             {
                 let mut sink_guard = active_sink.lock();
                 if let Some(ref mut sink) = *sink_guard {
-                    sink.on_pcm(&pcm);
+                    sink.on_pcm(raw_pcm);
                     sink.on_encoded(&frames);
                 }
             }
@@ -210,7 +191,9 @@ impl AudioPipeline {
                         thread::sleep(Duration::from_millis(WATCHDOG_TICK_MS));
                         let now = epoch.elapsed().as_millis() as u64;
                         let last = last_frame_ms.load(Ordering::Relaxed);
-                        if running.load(Ordering::SeqCst) && now.saturating_sub(last) > CAPTURE_STALL_MS {
+                        if running.load(Ordering::SeqCst)
+                            && now.saturating_sub(last) > CAPTURE_STALL_MS
+                        {
                             if !capture_failed.swap(true, Ordering::SeqCst) {
                                 let cb = on_mic_busy.clone();
                                 thread::spawn(move || cb("mic_lost".into()));

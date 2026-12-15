@@ -86,6 +86,8 @@ mod tests {
         assert_eq!(parse_http_status("HTTP/1.0  200  OK"), 200);
         assert_eq!(parse_http_status("  HTTP/1.0 200 OK  "), 200);
         assert_eq!(parse_http_status("HTTP/1.0 2000 Broken"), -1);
+        // No reason phrase: exactly 2 parts is still a valid status line.
+        assert_eq!(parse_http_status("HTTP/1.0 200"), 200);
     }
 
     #[test]
@@ -100,7 +102,10 @@ mod tests {
     #[test]
     fn header_value_truncates_to_cap() {
         let long = "x".repeat(10_000);
-        assert_eq!(header_value(&long, MAX_HEADER_VALUE).len(), MAX_HEADER_VALUE);
+        assert_eq!(
+            header_value(&long, MAX_HEADER_VALUE).len(),
+            MAX_HEADER_VALUE
+        );
     }
 
     #[test]

@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn adts_sync_and_protection_absent() {
-        let h = adts_header(&vec![0u8; 32], 44_100, 1);
+        let h = adts_header(&[0u8; 32], 44_100, 1);
         assert_eq!(h[0], 0xFF);
         assert_eq!(h[1], 0xF1);
     }

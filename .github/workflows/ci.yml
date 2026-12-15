@@ -29,6 +29,9 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
 
+      - name: Rustfmt
+        run: cargo fmt --all --check
+
       - name: Run Workspace Tests (Core, LAME, Desktop)
         run: cargo test --workspace --verbose
 

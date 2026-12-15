@@ -1,9 +1,9 @@
 //! Event names emitted from Rust core to Svelte UI (keep in sync with src/lib/api.ts).
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use streamy_core::audio::pipeline::LevelFeedFn;
@@ -55,7 +55,10 @@ pub fn throttled_level_feed(handle: AppHandle) -> LevelFeedFn {
             if w.last_emit.elapsed() < LEVEL_EMIT_INTERVAL {
                 return;
             }
-            let p = LevelPayload { rms_db: w.rms_db, peak_db: w.peak_db };
+            let p = LevelPayload {
+                rms_db: w.rms_db,
+                peak_db: w.peak_db,
+            };
             w.last_emit = Instant::now();
             w.rms_db = SILENCE_DB;
             w.peak_db = SILENCE_DB;
@@ -69,6 +72,9 @@ pub fn throttled_level_feed(handle: AppHandle) -> LevelFeedFn {
 pub fn emit_silence(handle: &AppHandle) {
     let _ = handle.emit(
         EVENT_LEVELS,
-        LevelPayload { rms_db: SILENCE_DB, peak_db: SILENCE_DB },
+        LevelPayload {
+            rms_db: SILENCE_DB,
+            peak_db: SILENCE_DB,
+        },
     );
 }

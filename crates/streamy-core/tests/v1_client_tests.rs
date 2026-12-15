@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -33,7 +33,10 @@ fn bind_with_closed(offsets: &[i32]) -> TcpListener {
     loop {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port() as i32;
-        if offsets.iter().all(|&o| TcpStream::connect(("127.0.0.1", (port + o) as u16)).is_err()) {
+        if offsets
+            .iter()
+            .all(|&o| TcpStream::connect(("127.0.0.1", (port + o) as u16)).is_err())
+        {
             return l;
         }
     }
@@ -56,7 +59,11 @@ fn bind_panel_and_v1() -> (TcpListener, TcpListener) {
 
 /// Mock sc_trans v1 port: expects `user:pass` login, answers OK2 + caps, then
 /// reads raw MP3 bytes. Returns what it received.
-fn mock_v1_source(listener: TcpListener, login_rx: mpsc::Sender<String>, audio_rx: mpsc::Sender<Vec<u8>>) {
+fn mock_v1_source(
+    listener: TcpListener,
+    login_rx: mpsc::Sender<String>,
+    audio_rx: mpsc::Sender<Vec<u8>>,
+) {
     let (mut s, _) = listener.accept().expect("v1 accept");
     s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     let login = read_line_crude(&mut s);
@@ -143,17 +150,23 @@ fn v1_login_ok2_send_audio_and_title_verdicts_true() {
     let sink = acks.clone();
     client.set_title_ack(std::sync::Arc::new(move |a| sink.lock().unwrap().push(a)));
 
-    client.connect(64, "Test Station", "Talk").expect("v1 connect");
+    client
+        .connect(64, "Test Station", "Talk")
+        .expect("v1 connect");
     client.send(&[1, 2, 3, 4, 5]).expect("v1 send");
 
     // Title push: goes to the Weblet, which confirms (off-thread: poll for it).
-    client.update_now_playing("Kajian Pagi 84698").expect("title push");
+    client
+        .update_now_playing("Kajian Pagi 84698")
+        .expect("title push");
     wait_for_acks(&acks, 1, "one verdict");
 
     assert_eq!(login_rx.recv().unwrap(), "djuser:djpass");
     assert_eq!(audio_rx.recv().unwrap(), vec![1, 2, 3, 4, 5]);
 
-    let req = req_rx.recv_timeout(Duration::from_secs(3)).expect("weblet got the title");
+    let req = req_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("weblet got the title");
     assert!(req.starts_with("GET /admin.cgi?mode=updinfo"), "{req}");
     // %20, never +: sc_trans keeps a literal '+' (live-proven).
     assert!(req.contains("song=Kajian%20Pagi%2084698"), "{req}");
@@ -197,8 +210,12 @@ fn v1_title_verdicts_false_when_weblet_refuses() {
     let sink = acks.clone();
     client.set_title_ack(std::sync::Arc::new(move |a| sink.lock().unwrap().push(a)));
 
-    client.connect(64, "Test Station", "Talk").expect("v1 connect");
-    client.update_now_playing("Refused Title").expect("title push");
+    client
+        .connect(64, "Test Station", "Talk")
+        .expect("v1 connect");
+    client
+        .update_now_playing("Refused Title")
+        .expect("title push");
     wait_for_acks(&acks, 1, "one verdict");
 
     let acks = acks.lock().unwrap();
@@ -221,13 +238,8 @@ fn v1_title_before_connect_is_deferred_and_replayed_after_login() {
     let (req_tx, req_rx) = mpsc::channel();
 
     let src_thread = thread::spawn(move || mock_v1_source(source, login_tx, audio_tx));
-    let weblet_thread = thread::spawn(move || {
-        mock_weblet(
-            panel,
-            "HTTP/1.0 200 OK\r\n\r\nTitle Updated",
-            req_tx,
-        )
-    });
+    let weblet_thread =
+        thread::spawn(move || mock_weblet(panel, "HTTP/1.0 200 OK\r\n\r\nTitle Updated", req_tx));
 
     let mut client = ShoutcastV1Client::new(
         source_addr.ip().to_string(),
@@ -241,11 +253,15 @@ fn v1_title_before_connect_is_deferred_and_replayed_after_login() {
     client.set_title_ack(std::sync::Arc::new(move |a| sink.lock().unwrap().push(a)));
 
     // Not connected: no verdict, no network call.
-    client.update_now_playing("Early Title").expect("queued title");
+    client
+        .update_now_playing("Early Title")
+        .expect("queued title");
     assert!(acks.lock().unwrap().is_empty(), "no verdict before login");
 
     // connect() replays the title to the Weblet (off-thread: wait for it).
-    client.connect(64, "Test Station", "Talk").expect("v1 connect");
+    client
+        .connect(64, "Test Station", "Talk")
+        .expect("v1 connect");
     let req = req_rx
         .recv_timeout(Duration::from_secs(3))
         .expect("replayed after handshake");
@@ -275,10 +291,7 @@ fn v1_bad_password_reports_auth_nak() {
         8000,
     );
     let err = client.connect(64, "n", "g").expect_err("must fail");
-    assert!(
-        err.to_string().starts_with("auth NAK"),
-        "got: {err}"
-    );
+    assert!(err.to_string().starts_with("auth NAK"), "got: {err}");
     srv.join().unwrap();
 }
 
@@ -304,10 +317,7 @@ fn v1_http_port_is_not_a_v1_port() {
         8000,
     );
     let err = client.connect(64, "n", "g").expect_err("must fail");
-    assert!(
-        err.to_string().starts_with("v1 NAK"),
-        "got: {err}"
-    );
+    assert!(err.to_string().starts_with("v1 NAK"), "got: {err}");
     srv.join().unwrap();
 }
 
@@ -379,7 +389,9 @@ fn fallback_v1_refused_then_uvox_wins_the_chain() {
     )) as Box<dyn SourceClient>;
 
     let mut chain = FallbackSourceClient::new(v1, uvox);
-    chain.connect(64, "Station", "Talk").expect("chain must land on uvox");
+    chain
+        .connect(64, "Station", "Talk")
+        .expect("chain must land on uvox");
     chain.send(&[9, 9, 9]).expect("send via uvox");
 
     v1_thread.join().unwrap();
@@ -413,12 +425,19 @@ fn v1_title_push_never_stalls_the_audio_path() {
         "djpass".into(),
         panel_addr.port(),
     );
-    client.connect(64, "Test Station", "Talk").expect("v1 connect");
+    client
+        .connect(64, "Test Station", "Talk")
+        .expect("v1 connect");
 
     let t0 = std::time::Instant::now();
-    client.update_now_playing("Slow Weblet Title").expect("title push");
+    client
+        .update_now_playing("Slow Weblet Title")
+        .expect("title push");
     let elapsed = t0.elapsed();
-    assert!(elapsed < Duration::from_millis(200), "push blocked for {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "push blocked for {elapsed:?}"
+    );
     // Audio keeps flowing meanwhile.
     client.send(&[7, 7, 7]).expect("send not blocked");
 
@@ -462,20 +481,20 @@ fn session_dj_ultravox_builds_v1_first_chain_and_reports_verdict() {
                 }
             };
             let _ = s.set_nonblocking(false);
-        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let login = read_line_crude(&mut s);
-        login_tx.send(login).unwrap();
-        s.write_all(b"OK2\r\nicy-caps:11\r\n\r\n").unwrap();
-        s.flush().unwrap();
-        // drain icy headers
-        let mut b = [0u8; 1];
-        let mut headers = Vec::new();
-        while s.read_exact(&mut b).is_ok() {
-            headers.push(b[0]);
-            if headers.ends_with(b"\r\n\r\n") {
-                break;
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let login = read_line_crude(&mut s);
+            login_tx.send(login).unwrap();
+            s.write_all(b"OK2\r\nicy-caps:11\r\n\r\n").unwrap();
+            s.flush().unwrap();
+            // drain icy headers
+            let mut b = [0u8; 1];
+            let mut headers = Vec::new();
+            while s.read_exact(&mut b).is_ok() {
+                headers.push(b[0]);
+                if headers.ends_with(b"\r\n\r\n") {
+                    break;
+                }
             }
-        }
             // read some audio until the peer stops
             let mut audio = vec![0u8; 512];
             loop {
@@ -518,13 +537,19 @@ fn session_dj_ultravox_builds_v1_first_chain_and_reports_verdict() {
             if req.is_empty() {
                 continue;
             }
-            weblet_reqs2.lock().unwrap().push(String::from_utf8_lossy(&req).to_string());
-            s.write_all(b"HTTP/1.0 200 OK\r\n\r\nTitle Updated").unwrap();
+            weblet_reqs2
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&req).to_string());
+            s.write_all(b"HTTP/1.0 200 OK\r\n\r\nTitle Updated")
+                .unwrap();
             s.flush().unwrap();
         }
     });
 
-    let acks = Arc::new(std::sync::Mutex::new(Vec::<streamy_core::net::TitleAck>::new()));
+    let acks = Arc::new(std::sync::Mutex::new(
+        Vec::<streamy_core::net::TitleAck>::new(),
+    ));
     let acks2 = acks.clone();
 
     let session = StreamSession::new(Arc::new(|_| {}));
@@ -550,11 +575,17 @@ fn session_dj_ultravox_builds_v1_first_chain_and_reports_verdict() {
     };
 
     session
-        .start(profile, Box::new(SineAudioSource::new(44_100, true, 1024)), None)
+        .start(
+            profile,
+            Box::new(SineAudioSource::new(44_100, true, 1024)),
+            None,
+        )
         .expect("session start");
 
     // Wait for the v1 leg to log in: the chain must have picked it first.
-    let login = login_rx.recv_timeout(Duration::from_secs(5)).expect("v1 leg used");
+    let login = login_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("v1 leg used");
     assert_eq!(login, "djuser:djpass");
 
     // Push a title; the Weblet confirms it.
@@ -662,12 +693,15 @@ fn session_announces_are_silent_user_pushes_toast() {
             if req.is_empty() {
                 continue;
             }
-            s.write_all(b"HTTP/1.0 200 OK\r\n\r\nTitle Updated").unwrap();
+            s.write_all(b"HTTP/1.0 200 OK\r\n\r\nTitle Updated")
+                .unwrap();
             s.flush().unwrap();
         }
     });
 
-    let ui_acks = Arc::new(std::sync::Mutex::new(Vec::<streamy_core::net::TitleAck>::new()));
+    let ui_acks = Arc::new(std::sync::Mutex::new(
+        Vec::<streamy_core::net::TitleAck>::new(),
+    ));
     let ui_acks2 = ui_acks.clone();
 
     let session = StreamSession::new(Arc::new(|_| {}));
@@ -693,7 +727,11 @@ fn session_announces_are_silent_user_pushes_toast() {
     };
 
     session
-        .start(profile, Box::new(SineAudioSource::new(44_100, true, 1024)), None)
+        .start(
+            profile,
+            Box::new(SineAudioSource::new(44_100, true, 1024)),
+            None,
+        )
         .expect("session start");
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -707,14 +745,21 @@ fn session_announces_are_silent_user_pushes_toast() {
     // Playlist announce: reaches the server, NO UI verdict.
     session.announce_now_playing("Track A").unwrap();
     thread::sleep(Duration::from_millis(300));
-    assert!(ui_acks.lock().unwrap().is_empty(), "announce must be silent");
+    assert!(
+        ui_acks.lock().unwrap().is_empty(),
+        "announce must be silent"
+    );
 
     // User push: exactly ONE UI verdict.
     session.update_now_playing("Track A").unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while ui_acks.lock().unwrap().is_empty() {
         if std::time::Instant::now() > deadline {
-            panic!("user push verdict never arrived; state={:?} np={:?}", session.state(), session.now_playing());
+            panic!(
+                "user push verdict never arrived; state={:?} np={:?}",
+                session.state(),
+                session.now_playing()
+            );
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -792,20 +837,38 @@ fn chain_falls_through_to_uvox_on_plus_two_when_listed_port_is_closed() {
 
     // Build exactly what the session builds for a DJ ULTRAVOX profile.
     let uvox = Box::new(UvoxClient::new(
-        "127.0.0.1".into(), dj_port, 1, "pw".into(),
-        "audio/mpeg".into(), 44_100, 1, None,
+        "127.0.0.1".into(),
+        dj_port,
+        1,
+        "pw".into(),
+        "audio/mpeg".into(),
+        44_100,
+        1,
+        None,
     )) as Box<dyn SourceClient>;
     let uvox_alt = Box::new(UvoxClient::new(
-        "127.0.0.1".into(), dj_port + 2, 1, "pw".into(),
-        "audio/mpeg".into(), 44_100, 1, None,
+        "127.0.0.1".into(),
+        dj_port + 2,
+        1,
+        "pw".into(),
+        "audio/mpeg".into(),
+        44_100,
+        1,
+        None,
     )) as Box<dyn SourceClient>;
     let ultravox_chain = Box::new(FallbackSourceClient::new(uvox, uvox_alt));
     let v1 = Box::new(ShoutcastV1Client::new(
-        "127.0.0.1".into(), dj_port + 1, "dj".into(), "pw".into(), dj_port,
+        "127.0.0.1".into(),
+        dj_port + 1,
+        "dj".into(),
+        "pw".into(),
+        dj_port,
     ));
     let mut chain = FallbackSourceClient::new(v1, ultravox_chain);
 
-    chain.connect(64, "Station", "Talk").expect("chain lands on uvox@+2");
+    chain
+        .connect(64, "Station", "Talk")
+        .expect("chain lands on uvox@+2");
     chain.send(&[1, 1, 1]).expect("audio via uvox@+2");
 
     stop.store(true, Ordering::SeqCst);
@@ -826,20 +889,38 @@ fn chain_falls_through_to_uvox_on_listed_port_when_v1_leg_is_closed() {
     let srv = thread::spawn(move || mock_uvox_server(uvox1, stop2));
 
     let uvox = Box::new(UvoxClient::new(
-        "127.0.0.1".into(), dj_port, 1, "pw".into(),
-        "audio/mpeg".into(), 44_100, 1, None,
+        "127.0.0.1".into(),
+        dj_port,
+        1,
+        "pw".into(),
+        "audio/mpeg".into(),
+        44_100,
+        1,
+        None,
     )) as Box<dyn SourceClient>;
     let uvox_alt = Box::new(UvoxClient::new(
-        "127.0.0.1".into(), dj_port + 2, 1, "pw".into(),
-        "audio/mpeg".into(), 44_100, 1, None,
+        "127.0.0.1".into(),
+        dj_port + 2,
+        1,
+        "pw".into(),
+        "audio/mpeg".into(),
+        44_100,
+        1,
+        None,
     )) as Box<dyn SourceClient>;
     let ultravox_chain = Box::new(FallbackSourceClient::new(uvox, uvox_alt));
     let v1 = Box::new(ShoutcastV1Client::new(
-        "127.0.0.1".into(), dj_port + 1, "dj".into(), "pw".into(), dj_port,
+        "127.0.0.1".into(),
+        dj_port + 1,
+        "dj".into(),
+        "pw".into(),
+        dj_port,
     ));
     let mut chain = FallbackSourceClient::new(v1, ultravox_chain);
 
-    chain.connect(64, "Station", "Talk").expect("chain lands on uvox@listed");
+    chain
+        .connect(64, "Station", "Talk")
+        .expect("chain lands on uvox@listed");
     chain.send(&[2, 2, 2]).expect("audio via uvox@listed");
 
     stop.store(true, Ordering::SeqCst);
@@ -870,7 +951,11 @@ fn fallback_abort_fans_out_to_both_children() {
 
     // Children whose handshakes block on the sockets above.
     let v1 = Box::new(ShoutcastV1Client::new(
-        p_addr.ip().to_string(), p_addr.port(), "dj".into(), "pw".into(), p_addr.port(),
+        p_addr.ip().to_string(),
+        p_addr.port(),
+        "dj".into(),
+        "pw".into(),
+        p_addr.port(),
     )) as Box<dyn SourceClient>;
     let uvox = Box::new(UvoxClientStub::connecting_to(f_addr)) as Box<dyn SourceClient>;
     let mut chain = FallbackSourceClient::new(v1, uvox);
@@ -887,7 +972,10 @@ fn fallback_abort_fans_out_to_both_children() {
     t.join().unwrap();
     // Generous budget: a loaded CI runner can take seconds to connect a
     // blocking handshake; the test asserts abort completes, not latency.
-    assert!(t0.elapsed() < Duration::from_secs(10), "abort unblocked slowly");
+    assert!(
+        t0.elapsed() < Duration::from_secs(10),
+        "abort unblocked slowly"
+    );
 }
 
 /// Uvox client bound to a real address (used for abort fan-out testing).
@@ -896,8 +984,14 @@ struct UvoxClientStub;
 impl UvoxClientStub {
     fn connecting_to(_addr: std::net::SocketAddr) -> streamy_core::net::uvox::UvoxClient {
         streamy_core::net::uvox::UvoxClient::new(
-            "127.0.0.1".into(), _addr.port(), 1, "pw".into(),
-            "audio/mpeg".into(), 44_100, 1, None,
+            "127.0.0.1".into(),
+            _addr.port(),
+            1,
+            "pw".into(),
+            "audio/mpeg".into(),
+            44_100,
+            1,
+            None,
         )
     }
 }
@@ -960,7 +1054,9 @@ fn session_teardown_mid_title_push_cleans_up_without_false_toast() {
         }
     });
 
-    let ui_acks = Arc::new(std::sync::Mutex::new(Vec::<streamy_core::net::TitleAck>::new()));
+    let ui_acks = Arc::new(std::sync::Mutex::new(
+        Vec::<streamy_core::net::TitleAck>::new(),
+    ));
     let ui_acks2 = ui_acks.clone();
     let session = StreamSession::new(Arc::new(|_| {}));
     session.set_title_ack_callback(Arc::new(move |a| ui_acks2.lock().unwrap().push(a)));
@@ -985,7 +1081,11 @@ fn session_teardown_mid_title_push_cleans_up_without_false_toast() {
     };
 
     session
-        .start(profile, Box::new(SineAudioSource::new(44_100, true, 1024)), None)
+        .start(
+            profile,
+            Box::new(SineAudioSource::new(44_100, true, 1024)),
+            None,
+        )
         .expect("session start");
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -1030,12 +1130,19 @@ fn session_teardown_mid_title_push_cleans_up_without_false_toast() {
 fn title_ack_serializes_to_the_frontend_shape() {
     // The Svelte side listens for { title: string; ok: boolean }; a renamed or
     // tagged field would silently break the toast. Pin the wire shape.
-    let ack = streamy_core::net::TitleAck { title: "Kajian Pagi".into(), ok: true };
+    let ack = streamy_core::net::TitleAck {
+        title: "Kajian Pagi".into(),
+        ok: true,
+    };
     let json = serde_json::to_string(&ack).unwrap();
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v.get("title").and_then(|t| t.as_str()), Some("Kajian Pagi"));
     assert_eq!(v.get("ok").and_then(|t| t.as_bool()), Some(true));
-    assert_eq!(v.as_object().map(|m| m.len()), Some(2), "exactly two fields: {json}");
+    assert_eq!(
+        v.as_object().map(|m| m.len()),
+        Some(2),
+        "exactly two fields: {json}"
+    );
 }
 
 #[test]
@@ -1063,12 +1170,15 @@ fn v1_long_emoji_title_survives_push_without_panic() {
     let (audio_tx, _audio_rx) = mpsc::channel();
     let src = thread::spawn(move || mock_v1_source(source, login_tx, audio_tx));
     let (req_tx, req_rx) = mpsc::channel();
-    let web = thread::spawn(move || {
-        mock_weblet(panel, "HTTP/1.0 200 OK\r\n\r\nTitle Updated", req_tx)
-    });
+    let web =
+        thread::spawn(move || mock_weblet(panel, "HTTP/1.0 200 OK\r\n\r\nTitle Updated", req_tx));
 
     let mut client = ShoutcastV1Client::new(
-        s_addr.ip().to_string(), s_addr.port(), "dj".into(), "pw".into(), p_addr.port(),
+        s_addr.ip().to_string(),
+        s_addr.port(),
+        "dj".into(),
+        "pw".into(),
+        p_addr.port(),
     );
     client.set_title_ack(Arc::new(|_| {}));
     client.connect(64, "Test Station", "Talk").expect("connect");
@@ -1076,7 +1186,9 @@ fn v1_long_emoji_title_survives_push_without_panic() {
     let title: String = "\u{1F3A4}".repeat(400); // 1600 UTF-16 units, 4 bytes each
     client.update_now_playing(&title).expect("emoji push");
 
-    let req = req_rx.recv_timeout(Duration::from_secs(3)).expect("weblet saw the push");
+    let req = req_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("weblet saw the push");
     assert!(req.starts_with("GET /admin.cgi"), "{req}");
 
     src.join().unwrap();
@@ -1133,8 +1245,12 @@ fn icecast_title_verdict_true_on_2xx_false_on_401() {
     });
 
     let mut client = IcecastSourceClient::new(
-        addr.ip().to_string(), addr.port(), "/live".into(),
-        "source".into(), "pw".into(), "audio/mpeg".into(),
+        addr.ip().to_string(),
+        addr.port(),
+        "/live".into(),
+        "source".into(),
+        "pw".into(),
+        "audio/mpeg".into(),
     );
     client.set_title_ack(Arc::new(move |a| acks2.lock().unwrap().push(a)));
     client.connect(64, "Station", "Talk").expect("connect");
@@ -1152,12 +1268,14 @@ fn icecast_title_verdict_true_on_2xx_false_on_401() {
     let verdicts = acks.lock().unwrap();
     assert_eq!(verdicts.len(), 2, "both verdicts arrive");
     // Two pushes -> two off-thread GETs; arrival order is not guaranteed.
-    let by_title: std::collections::HashMap<&str, bool> = verdicts
-        .iter()
-        .map(|v| (v.title.as_str(), v.ok))
-        .collect();
+    let by_title: std::collections::HashMap<&str, bool> =
+        verdicts.iter().map(|v| (v.title.as_str(), v.ok)).collect();
     assert_eq!(by_title.get("Good Title"), Some(&true), "2xx must be ok");
-    assert_eq!(by_title.get("Refused Title"), Some(&false), "401 must NOT be ok");
+    assert_eq!(
+        by_title.get("Refused Title"),
+        Some(&false),
+        "401 must NOT be ok"
+    );
 
     srv.join().unwrap();
 }
@@ -1201,13 +1319,21 @@ fn v1_client_reconnects_after_drop_with_fresh_login() {
     });
 
     let mut client = ShoutcastV1Client::new(
-        s_addr.ip().to_string(), s_addr.port(), "dj".into(), "pw".into(), p_addr.port(),
+        s_addr.ip().to_string(),
+        s_addr.port(),
+        "dj".into(),
+        "pw".into(),
+        p_addr.port(),
     );
-    client.connect(64, "Station", "Talk").expect("first connect");
+    client
+        .connect(64, "Station", "Talk")
+        .expect("first connect");
     // Server drops us (read fails or next send errors)...
     thread::sleep(Duration::from_millis(120));
     // ...transport reconnects on the SAME client instance:
-    client.connect(64, "Station", "Talk").expect("second connect must re-login");
+    client
+        .connect(64, "Station", "Talk")
+        .expect("second connect must re-login");
 
     assert_eq!(login_rx.recv().unwrap(), "dj:pw");
     assert_eq!(login_rx.recv().unwrap(), "dj:pw");
@@ -1245,7 +1371,11 @@ fn v1_stalled_server_write_errors_within_bound() {
     });
 
     let mut client = ShoutcastV1Client::new(
-        s_addr.ip().to_string(), s_addr.port(), "dj".into(), "pw".into(), 8000,
+        s_addr.ip().to_string(),
+        s_addr.port(),
+        "dj".into(),
+        "pw".into(),
+        8000,
     );
     client.connect(64, "Station", "Talk").expect("connect");
     client.send(&[3u8; 16]).expect("healthy send");
@@ -1314,7 +1444,7 @@ fn fallback_stays_sticky_on_its_protocol_across_a_real_drop() {
         uvox_l.set_nonblocking(true).unwrap();
         loop {
             match uvox_l.accept() {
-                Ok((mut s, _)) => {
+                Ok((s, _)) => {
                     uvox_contacted2.store(true, Ordering::SeqCst);
                     let _ = s.shutdown(std::net::Shutdown::Both);
                 }
@@ -1324,23 +1454,40 @@ fn fallback_stays_sticky_on_its_protocol_across_a_real_drop() {
     });
 
     let v1 = Box::new(ShoutcastV1Client::new(
-        s_addr.ip().to_string(), s_addr.port(), "dj".into(), "pw".into(), p_addr.port(),
+        s_addr.ip().to_string(),
+        s_addr.port(),
+        "dj".into(),
+        "pw".into(),
+        p_addr.port(),
     )) as Box<dyn SourceClient>;
     let uvox = Box::new(streamy_core::net::uvox::UvoxClient::new(
-        "127.0.0.1".into(), uvox_port,
-        1, "pw".into(), "audio/mpeg".into(), 44_100, 1, None,
+        "127.0.0.1".into(),
+        uvox_port,
+        1,
+        "pw".into(),
+        "audio/mpeg".into(),
+        44_100,
+        1,
+        None,
     )) as Box<dyn SourceClient>;
     let mut chain = FallbackSourceClient::new(v1, uvox);
 
-    chain.connect(64, "Station", "Talk").expect("v1 leg connects");
+    chain
+        .connect(64, "Station", "Talk")
+        .expect("v1 leg connects");
     chain.send(&[9u8; 64]).expect("send 1");
     thread::sleep(Duration::from_millis(150)); // server dropped us
-    chain.connect(64, "Station", "Talk").expect("sticky v1 reconnect");
+    chain
+        .connect(64, "Station", "Talk")
+        .expect("sticky v1 reconnect");
     chain.send(&[9u8; 64]).expect("send 2");
 
     let logins = logins.lock().unwrap();
     assert_eq!(logins.len(), 2, "exactly two v1 logins: {logins:?}");
-    assert!(!uvox_contacted.load(Ordering::SeqCst), "fallback flapped to uvox");
+    assert!(
+        !uvox_contacted.load(Ordering::SeqCst),
+        "fallback flapped to uvox"
+    );
 
     // Detach the mock threads (uvox_srv loops forever by design): the test
     // binary exits when main returns; listeners drop with the threads' handles.
@@ -1419,7 +1566,11 @@ fn session_uvox_title_replays_after_server_drop() {
                 let msg_type = ct & 0x0FFF;
                 if (cls, msg_type) == (3, 0x902) {
                     let xml = String::from_utf8_lossy(&p[6..]).to_string();
-                    if let Some(t) = xml.split("<TIT2>").nth(1).and_then(|r| r.split("</TIT2>").next()) {
+                    if let Some(t) = xml
+                        .split("<TIT2>")
+                        .nth(1)
+                        .and_then(|r| r.split("</TIT2>").next())
+                    {
                         titles2.lock().unwrap().push(t.to_string());
                     }
                     saw_title = true;
@@ -1454,7 +1605,11 @@ fn session_uvox_title_replays_after_server_drop() {
     };
 
     session
-        .start(profile, Box::new(SineAudioSource::new(44_100, true, 1024)), None)
+        .start(
+            profile,
+            Box::new(SineAudioSource::new(44_100, true, 1024)),
+            None,
+        )
         .expect("start");
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);

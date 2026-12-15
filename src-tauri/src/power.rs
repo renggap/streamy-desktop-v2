@@ -7,8 +7,8 @@
 //! thread never clears it. So one dedicated thread owns the execution state,
 //! and activities hold independent flags instead of a refcount that could drift.
 
-use std::sync::mpsc;
 use parking_lot::Mutex;
+use std::sync::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hold {

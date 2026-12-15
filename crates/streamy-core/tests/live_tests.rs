@@ -16,13 +16,14 @@ fn test_live_dnas2_handshake_env_gated() {
         .ok()
         .and_then(|p| p.parse::<u16>().ok())
         .unwrap_or(8030);
-    let password = match env::var("STREAMY_TEST_PASSWORD").or_else(|_| env::var("STREAMY_LIVE_PASSWORD")) {
-        Ok(p) => p,
-        Err(_) => {
-            println!("STREAMY_TEST_PASSWORD not set — skipping live DNAS2 test");
-            return;
-        }
-    };
+    let password =
+        match env::var("STREAMY_TEST_PASSWORD").or_else(|_| env::var("STREAMY_LIVE_PASSWORD")) {
+            Ok(p) => p,
+            Err(_) => {
+                println!("STREAMY_TEST_PASSWORD not set — skipping live DNAS2 test");
+                return;
+            }
+        };
     let sid = env::var("STREAMY_TEST_SID")
         .ok()
         .and_then(|s| s.parse::<u32>().ok())

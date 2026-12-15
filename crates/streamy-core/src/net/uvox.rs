@@ -232,7 +232,12 @@ impl SourceClient for UvoxClient {
             "icy-url",
         )?;
         Self::require_ack(
-            &Self::request(&mut s, 1, 0x103, Some(if self.station.public { "1" } else { "0" }))?,
+            &Self::request(
+                &mut s,
+                1,
+                0x103,
+                Some(if self.station.public { "1" } else { "0" }),
+            )?,
             "icy-pub",
         )?;
         Self::require_ack(
@@ -310,7 +315,10 @@ impl SourceClient for UvoxClient {
         let write = s.write_all(&msg).and_then(|_| s.flush());
         if let Some(ack) = self.title_ack.as_ref() {
             let ok = write.is_ok();
-            ack(TitleAck { title: safe_capped.clone(), ok });
+            ack(TitleAck {
+                title: safe_capped.clone(),
+                ok,
+            });
         }
         write.map_err(SourceClientError::Io)
     }
@@ -341,7 +349,9 @@ impl SourceClient for UvoxClient {
             });
 
             let start = std::time::Instant::now();
-            while !done.load(Ordering::SeqCst) && start.elapsed() < Duration::from_millis(CLOSE_JOIN_MS) {
+            while !done.load(Ordering::SeqCst)
+                && start.elapsed() < Duration::from_millis(CLOSE_JOIN_MS)
+            {
                 thread::sleep(Duration::from_millis(10));
             }
 
@@ -363,7 +373,14 @@ mod tests {
     #[test]
     fn update_now_playing_long_emoji_title_does_not_panic() {
         let mut c = UvoxClient::new(
-            "h".into(), 1, 1, "p".into(), "audio/mpeg".into(), 44100, 2, None,
+            "h".into(),
+            1,
+            1,
+            "p".into(),
+            "audio/mpeg".into(),
+            44100,
+            2,
+            None,
         );
         // Not connected: update_now_playing returns Ok early, but this pins the
         // truncation path against a non-char-boundary byte slice panic.

@@ -10,7 +10,6 @@ export const en = {
   statusLive: "On air",
   statusReconnecting: "Reconnecting (attempt {attempt})…",
   statusError: "Stopped with an error",
-  statusStopping: "Stopping…",
 
   // On-air panel
   btnGoLive: "Go live",
@@ -18,7 +17,6 @@ export const en = {
   btnCancel: "Cancel",
   btnRetry: "Try again",
   btnDismiss: "Dismiss",
-  statOnAir: "On air",
   statSent: "Sent",
   statQuality: "Quality",
   qualityValue: "{bitrate} kbps · {rate} kHz · {channels}",
@@ -28,7 +26,6 @@ export const en = {
   reconnectingHint: "The connection dropped. Your microphone keeps running; audio resumes as soon as the server answers.",
   droppedHint: "The network is slower than the stream. Try a lower bitrate.",
   profileLabel: "Server",
-  profileNone: "No server yet",
   btnAddServer: "Add a server",
   btnManageServers: "Manage servers",
   needProfileHint: "Add your SHOUTcast or AzuraCast server details to start broadcasting.",
@@ -60,7 +57,6 @@ export const en = {
   toastTitleFailed: "Couldn't update the title on the server.",
   toastTitleQueued: "Title saved. It will be sent when you go live.",
   savedTitlesTitle: "Saved titles",
-  savedTitlesHint: "Up to 10. Click one to send it instantly. Pinned titles are never replaced.",
   savedTitlesEmpty: "Titles you send are kept here for one-click reuse.",
   btnUseTitle: "Send this title",
   btnRemoveTitle: "Remove saved title",
@@ -140,7 +136,6 @@ export const en = {
   toastServerDeleted: "Server deleted.",
 
   // Settings
-  settingsTitle: "Settings",
   sectionGeneral: "General",
   sectionBroadcast: "Broadcasting",
   sectionStartup: "Startup",
@@ -155,7 +150,6 @@ export const en = {
   btnOpenLogs: "Open log folder",
   btnLameNotice: "LAME licence notice",
   aboutVersion: "Version {version} · LAME {lame}",
-  btnClose: "Close",
   btnBack: "Back",
   toastSettingsSaved: "Settings saved.",
   closeHint: "Closing the window while live keeps the broadcast running in the system tray.",

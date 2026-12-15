@@ -49,7 +49,11 @@ pub fn run() {
         eprintln!("{line}");
         let mut path = get_app_data_dir();
         path.push("crash.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
             use std::io::Write;
             let _ = f.write_all(line.as_bytes());
         }
@@ -136,7 +140,11 @@ pub fn run() {
         log_dir,
         mic_test: Arc::new(parking_lot::Mutex::new(None)),
         input: InputControl::new(
-            if initial_settings.input_source == "playlist" { InputKind::Playlist } else { InputKind::Mic },
+            if initial_settings.input_source == "playlist" {
+                InputKind::Playlist
+            } else {
+                InputKind::Mic
+            },
             initial_settings.mic_gain,
         ),
         player: PlaylistPlayer::new(),
@@ -145,7 +153,9 @@ pub fn run() {
     };
     // Saved gain applies from the first capture, not only after the slider moves.
     app_state.set_gain(initial_settings.mic_gain);
-    app_state.input.set_noise_suppression(initial_settings.noise_suppression);
+    app_state
+        .input
+        .set_noise_suppression(initial_settings.noise_suppression);
     app_state.restore_player(&initial_settings);
 
     // Player events arrive on its audio clock thread; handle them (file writes,
@@ -180,7 +190,9 @@ pub fn run() {
             if let Err(e) = tray::setup_tray(app.handle()) {
                 tracing::error!("tray setup failed: {e}");
             }
-            if let Err(e) = commands::apply_autostart(app.handle(), initial_settings.launch_at_login) {
+            if let Err(e) =
+                commands::apply_autostart(app.handle(), initial_settings.launch_at_login)
+            {
                 tracing::warn!("autostart sync failed: {e}");
             }
             // The window is created hidden (tauri.conf) so "start minimized"
@@ -228,7 +240,6 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::list_profiles,
-            commands::get_profile,
             commands::save_profile,
             commands::delete_profile,
             commands::clear_all_profiles,
@@ -286,7 +297,9 @@ fn chrono_free_timestamp() -> String {
     let rem = secs.rem_euclid(86_400);
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        y, m, d,
+        y,
+        m,
+        d,
         rem / 3600,
         (rem % 3600) / 60,
         rem % 60

@@ -1,10 +1,10 @@
 //! Common SourceClient interface and errors.
 
+use parking_lot::Mutex;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
-use parking_lot::Mutex;
 use thiserror::Error;
 
 use crate::core::wire_safety::parse_http_status;
@@ -18,7 +18,9 @@ pub const SEND_TIMEOUT_MS: u64 = 10_000;
 pub fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, SourceClientError> {
     let host = host.trim();
     if host.is_empty() {
-        return Err(SourceClientError::Protocol("no server address configured".into()));
+        return Err(SourceClientError::Protocol(
+            "no server address configured".into(),
+        ));
     }
     let addrs: Vec<SocketAddr> = (host, port)
         .to_socket_addrs()
@@ -114,7 +116,10 @@ impl StationInfo {
     /// Cheap structural duplicate for composite clients that build several
     /// candidate clients from one profile.
     pub fn dup(&self) -> Self {
-        Self { url: self.url.clone(), public: self.public }
+        Self {
+            url: self.url.clone(),
+            public: self.public,
+        }
     }
 }
 
@@ -128,7 +133,12 @@ impl Default for StationInfo {
 }
 
 pub trait SourceClient: Send + Sync {
-    fn connect(&mut self, bitrate_kbps: u32, name: &str, genre: &str) -> Result<(), SourceClientError>;
+    fn connect(
+        &mut self,
+        bitrate_kbps: u32,
+        name: &str,
+        genre: &str,
+    ) -> Result<(), SourceClientError>;
     fn send(&mut self, frame: &[u8]) -> Result<(), SourceClientError>;
     fn close(&mut self);
     fn update_now_playing(&mut self, title: &str) -> Result<(), SourceClientError> {
@@ -182,13 +192,26 @@ impl AdminReply {
 /// `/admin/metadata` title updates). Reads the status line and the first body
 /// line only, bounded by a short timeout so a slow admin port cannot hold the
 /// caller. Returns a `-1` code on transport errors.
-pub fn admin_get(host: &str, port: u16, path_and_query: &str, headers: &[( &str, &str )]) -> AdminReply {
+pub fn admin_get(
+    host: &str,
+    port: u16,
+    path_and_query: &str,
+    headers: &[(&str, &str)],
+) -> AdminReply {
     let addrs = match resolve(host, port) {
         Ok(a) => a,
-        Err(_) => return AdminReply { code: -1, body: String::new() },
+        Err(_) => {
+            return AdminReply {
+                code: -1,
+                body: String::new(),
+            }
+        }
     };
     let Ok(mut s) = connect_any(&addrs) else {
-        return AdminReply { code: -1, body: String::new() };
+        return AdminReply {
+            code: -1,
+            body: String::new(),
+        };
     };
     let _ = s.set_read_timeout(Some(Duration::from_millis(ADMIN_TIMEOUT_MS)));
     let _ = s.set_write_timeout(Some(Duration::from_millis(ADMIN_TIMEOUT_MS)));
@@ -198,7 +221,10 @@ pub fn admin_get(host: &str, port: u16, path_and_query: &str, headers: &[( &str,
     }
     req.push_str("Connection: close\r\n\r\n");
     if s.write_all(req.as_bytes()).is_err() || s.flush().is_err() {
-        return AdminReply { code: -1, body: String::new() };
+        return AdminReply {
+            code: -1,
+            body: String::new(),
+        };
     }
     let mut reader = std::io::BufReader::new(s);
     let mut status_line = String::new();
@@ -215,7 +241,10 @@ pub fn admin_get(host: &str, port: u16, path_and_query: &str, headers: &[( &str,
         }
     }
     let _ = std::io::BufRead::read_line(&mut reader, &mut body);
-    AdminReply { code, body: body.trim_end_matches(['\r', '\n']).to_string() }
+    AdminReply {
+        code,
+        body: body.trim_end_matches(['\r', '\n']).to_string(),
+    }
 }
 
 /// Bounded wait for a title-verdict admin GET.

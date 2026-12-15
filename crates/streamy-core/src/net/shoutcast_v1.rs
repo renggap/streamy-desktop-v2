@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use crate::core::wire_safety::{header_value, strip_control_chars, MAX_HEADER_VALUE};
 use crate::net::client::{
-    admin_get, connect_any, read_crlf_line, resolve, AbortHandle, SourceClient,
-    SourceClientError, TitleAck, TitleAckFn, HANDSHAKE_TIMEOUT_MS, SEND_TIMEOUT_MS,
+    admin_get, connect_any, read_crlf_line, resolve, AbortHandle, SourceClient, SourceClientError,
+    TitleAck, TitleAckFn, HANDSHAKE_TIMEOUT_MS, SEND_TIMEOUT_MS,
 };
 
 /// After `OK2`, drain the remaining header block for at most this long.
@@ -127,7 +127,10 @@ fn push_title_via_admin(
     );
     let ok = reply.code == 200 && reply.body.to_lowercase().contains("title updated");
     if let Some(ack) = ack {
-        ack(TitleAck { title: title.to_string(), ok });
+        ack(TitleAck {
+            title: title.to_string(),
+            ok,
+        });
     }
 }
 

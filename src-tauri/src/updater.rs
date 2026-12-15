@@ -6,9 +6,9 @@
 //! recording, testing the mic or playing the playlist. The installer runs
 //! quietly and relaunches the app.
 
-use std::time::Duration;
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -32,8 +32,12 @@ pub enum UpdateStatus {
         percent: Option<u8>,
     },
     /// Downloaded; waits for the app to be idle.
-    Ready { version: String },
-    Installing { version: String },
+    Ready {
+        version: String,
+    },
+    Installing {
+        version: String,
+    },
 }
 
 #[derive(Default)]
@@ -93,15 +97,29 @@ async fn fetch(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, String> {
     };
     let version = update.version.clone();
     tracing::info!("downloading update {version}");
-    set_status(app, UpdateStatus::Downloading { version: version.clone(), percent: Some(0) });
+    set_status(
+        app,
+        UpdateStatus::Downloading {
+            version: version.clone(),
+            percent: Some(0),
+        },
+    );
 
     let mut received: u64 = 0;
     let bytes = update
         .download(
             |chunk, total| {
                 received += chunk as u64;
-                let percent = total.filter(|t| *t > 0).map(|t| (received * 100 / t).min(100) as u8);
-                set_status(app, UpdateStatus::Downloading { version: version.clone(), percent });
+                let percent = total
+                    .filter(|t| *t > 0)
+                    .map(|t| (received * 100 / t).min(100) as u8);
+                set_status(
+                    app,
+                    UpdateStatus::Downloading {
+                        version: version.clone(),
+                        percent,
+                    },
+                );
             },
             || {},
         )
@@ -118,13 +136,23 @@ fn install_when_idle(app: &AppHandle, update: Update, bytes: Vec<u8>) {
         while state.is_busy() {
             std::thread::sleep(IDLE_POLL);
         }
-        set_status(app, UpdateStatus::Installing { version: version.clone() });
+        set_status(
+            app,
+            UpdateStatus::Installing {
+                version: version.clone(),
+            },
+        );
         std::thread::sleep(INSTALL_GRACE);
         if !state.is_busy() {
             break;
         }
         // Went on air during the grace period: wait for the next idle moment.
-        set_status(app, UpdateStatus::Ready { version: version.clone() });
+        set_status(
+            app,
+            UpdateStatus::Ready {
+                version: version.clone(),
+            },
+        );
     }
     tracing::info!("installing update {version}");
     state.shutdown();

@@ -5,11 +5,11 @@
 //! connection. When the mic is selected but silent (missing, unplugged), the
 //! player's clock forwards silence so listeners stay connected.
 
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 
 use crate::audio::denoise::NoiseSuppression;
 use crate::audio::player::{PlayerSource, PlaylistPlayer};
@@ -225,7 +225,12 @@ mod tests {
         fn stop(&mut self) {}
     }
 
-    type Harness = (SwitchSource, Arc<InputControl>, Arc<Mutex<Vec<i16>>>, Arc<PlaylistPlayer>);
+    type Harness = (
+        SwitchSource,
+        Arc<InputControl>,
+        Arc<Mutex<Vec<i16>>>,
+        Arc<PlaylistPlayer>,
+    );
 
     fn collect(kind: InputKind, mic: Box<dyn AudioSource>) -> Harness {
         let player = PlaylistPlayer::new();
@@ -247,7 +252,10 @@ mod tests {
 
     #[test]
     fn routes_only_the_selected_input() {
-        let (mut src, control, got, player) = collect(InputKind::Mic, Box::new(SineAudioSource::new(22_050, true, 1024)));
+        let (mut src, control, got, player) = collect(
+            InputKind::Mic,
+            Box::new(SineAudioSource::new(22_050, true, 1024)),
+        );
         thread::sleep(Duration::from_millis(300));
         assert!(peak(&got.lock()) > 8_000, "mic tone reaches the pipeline");
 
@@ -274,7 +282,13 @@ mod tests {
     fn missing_mic_fails_on_mic_and_falls_back_on_playlist() {
         let player = PlaylistPlayer::new();
         let control = InputControl::new(InputKind::Mic, 1.0);
-        let mut src = SwitchSource::new(Box::new(FailingSource), player.clone(), 22_050, true, control.clone());
+        let mut src = SwitchSource::new(
+            Box::new(FailingSource),
+            player.clone(),
+            22_050,
+            true,
+            control.clone(),
+        );
         assert!(src.start(Box::new(|_| true)).is_err());
 
         control.set_kind(InputKind::Playlist);

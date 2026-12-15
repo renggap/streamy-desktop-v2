@@ -56,9 +56,40 @@ mod tests {
     fn jitter_is_random_across_runs_not_deterministic_by_attempt() {
         let mut rng1 = StdRng::seed_from_u64(1);
         let mut rng2 = StdRng::seed_from_u64(2);
-        let a: Vec<u64> = (1..=12).map(|att| next_backoff_ms(att, &mut rng1)).collect();
-        let b: Vec<u64> = (1..=12).map(|att| next_backoff_ms(att, &mut rng2)).collect();
+        let a: Vec<u64> = (1..=12)
+            .map(|att| next_backoff_ms(att, &mut rng1))
+            .collect();
+        let b: Vec<u64> = (1..=12)
+            .map(|att| next_backoff_ms(att, &mut rng2))
+            .collect();
         assert_ne!(a, b);
+    }
+
+    /// Pins the jitter formula exactly (not just its range): with an identical
+    /// seeded rng, `next_backoff_ms` must equal `raw + raw*jitter_pct/100`
+    /// clamped. Kills `*`->`+` and `+`->`-` in the jitter arithmetic.
+    #[test]
+    fn jitter_formula_is_raw_times_pct_over_100_added_to_raw() {
+        for attempt in 0u32..=6 {
+            for seed in 0u64..32 {
+                let rung = match attempt {
+                    0 | 1 => 1_000i64,
+                    2 => 2_000i64,
+                    3 => 5_000i64,
+                    4 => 10_000i64,
+                    _ => 20_000i64,
+                };
+                let mut rng = StdRng::seed_from_u64(seed * 100 + attempt as u64);
+                let mut mirror = rng.clone();
+                let jitter_pct: i64 = mirror.random_range(-20..=20);
+                let expected = (rung + rung * jitter_pct / 100).clamp(500, 24_000) as u64;
+                assert_eq!(
+                    next_backoff_ms(attempt, &mut rng),
+                    expected,
+                    "attempt {attempt} seed {seed}"
+                );
+            }
+        }
     }
 
     #[test]

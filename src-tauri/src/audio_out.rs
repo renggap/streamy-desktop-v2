@@ -4,11 +4,11 @@
 //! callback drains it. The buffer is capped so monitoring can lag the stream by
 //! at most a quarter second, and overflow drops the oldest audio.
 
-use std::collections::VecDeque;
-use std::sync::Arc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use parking_lot::Mutex;
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 use streamy_core::audio::decoder::{PLAYER_CHANNELS, PLAYER_RATE};
 use streamy_core::audio::player::PlaylistPlayer;
@@ -35,7 +35,11 @@ pub struct MonitorOutput {
 unsafe impl Send for MonitorOutput {}
 unsafe impl Sync for MonitorOutput {}
 
-fn build<T>(device: &cpal::Device, config: &StreamConfig, ring: Arc<Mutex<Ring>>) -> Result<cpal::Stream, String>
+fn build<T>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    ring: Arc<Mutex<Ring>>,
+) -> Result<cpal::Stream, String>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
 {
@@ -90,7 +94,9 @@ impl MonitorOutput {
             SampleFormat::I32 => build::<i32>(&device, &config, ring.clone()),
             other => Err(format!("Unsupported speaker sample format: {other}")),
         }?;
-        stream.play().map_err(|e| format!("Cannot start speakers: {e}"))?;
+        stream
+            .play()
+            .map_err(|e| format!("Cannot start speakers: {e}"))?;
 
         let mut converter = CaptureConverter::new(PLAYER_RATE, PLAYER_CHANNELS, rate, channels)?;
         let tap = player.add_tap(Box::new(move |block| {

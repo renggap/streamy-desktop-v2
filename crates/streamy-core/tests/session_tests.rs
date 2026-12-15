@@ -1,20 +1,26 @@
+use parking_lot::Mutex;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use parking_lot::Mutex;
 use tempfile::NamedTempFile;
 
 use streamy_core::audio::source::SineAudioSource;
-use streamy_core::core::audio_config_rules::{AudioConfig, AudioConfigRules, BroadcastMode, Codec, DjProtocol};
+use streamy_core::core::audio_config_rules::{
+    AudioConfig, AudioConfigRules, BroadcastMode, Codec, DjProtocol,
+};
 use streamy_core::core::framing::message;
 use streamy_core::core::teardown_state::{RecordState, StreamState};
 use streamy_core::session::record_session::RecordSession;
 use streamy_core::session::stream_session::{StreamProfile, StreamSession};
 
-fn run_mock_uvox_server(port: u16, server_running: Arc<AtomicBool>, connect_count: Arc<AtomicU32>) -> thread::JoinHandle<()> {
+fn run_mock_uvox_server(
+    port: u16,
+    server_running: Arc<AtomicBool>,
+    connect_count: Arc<AtomicU32>,
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let listener = match TcpListener::bind(format!("127.0.0.1:{}", port)) {
             Ok(l) => l,
@@ -48,27 +54,55 @@ fn run_mock_uvox_server(port: u16, server_running: Arc<AtomicBool>, connect_coun
 
                     let read_msg = |s: &mut TcpStream| -> bool {
                         let mut hdr = [0u8; 6];
-                        if s.read_exact(&mut hdr).is_err() { return false; }
+                        if s.read_exact(&mut hdr).is_err() {
+                            return false;
+                        }
                         let len = ((hdr[4] as usize) << 8) | (hdr[5] as usize);
                         let mut p = vec![0u8; len];
-                        if s.read_exact(&mut p).is_err() { return false; }
+                        if s.read_exact(&mut p).is_err() {
+                            return false;
+                        }
                         let mut tr = [0u8; 1];
-                        if s.read_exact(&mut tr).is_err() { return false; }
+                        if s.read_exact(&mut tr).is_err() {
+                            return false;
+                        }
                         true
                     };
 
                     // Handshake steps
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x009, b"ACK:foobar\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x001, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x040, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x002, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x003, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x100, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x101, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x102, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x103, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x008, b"ACK\0"); }
-                    if read_msg(&mut stream) { send_resp(&mut stream, 1, 0x004, b"ACK:Data transfer mode\0"); }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x009, b"ACK:foobar\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x001, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x040, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x002, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x003, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x100, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x101, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x102, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x103, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x008, b"ACK\0");
+                    }
+                    if read_msg(&mut stream) {
+                        send_resp(&mut stream, 1, 0x004, b"ACK:Data transfer mode\0");
+                    }
 
                     // Loop reading data frames until connection dropped or server stopped
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
@@ -76,8 +110,11 @@ fn run_mock_uvox_server(port: u16, server_running: Arc<AtomicBool>, connect_coun
                         let mut buf = [0u8; 1024];
                         match stream.read(&mut buf) {
                             Ok(0) => break,
-                            Ok(_) => {},
-                            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                            Ok(_) => {}
+                            Err(ref e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    || e.kind() == std::io::ErrorKind::TimedOut =>
+                            {
                                 continue;
                             }
                             Err(_) => break,
@@ -236,7 +273,9 @@ async fn test_standalone_recorder_produces_valid_mp3() {
     };
 
     let audio = Box::new(SineAudioSource::new(44_100, true, 1024));
-    let path = recorder.start(config, tmp_path.clone(), audio, None).unwrap();
+    let path = recorder
+        .start(config, tmp_path.clone(), audio, None)
+        .unwrap();
     assert!(matches!(recorder.state(), RecordState::Recording { .. }));
 
     // Record for 300 ms
@@ -289,7 +328,10 @@ fn arming_a_recording_while_idle_leaves_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orphan.mp3");
     assert!(session
-        .arm_recording(path.to_string_lossy().to_string(), AudioConfigRules::record_config(128, true))
+        .arm_recording(
+            path.to_string_lossy().to_string(),
+            AudioConfigRules::record_config(128, true)
+        )
         .is_err());
     assert!(!path.exists());
 }
@@ -304,7 +346,9 @@ fn now_playing_is_queued_until_live() {
 
 /// (bitrate kbps, mono) of the first MPEG-1 Layer III frame in `data`.
 fn mp3_header(data: &[u8]) -> (u32, bool) {
-    const KBPS: [u32; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+    const KBPS: [u32; 15] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
     let i = data
         .windows(2)
         .position(|w| w[0] == 0xFF && w[1] & 0xFE == 0xFA)
@@ -333,10 +377,16 @@ async fn on_air_recording_uses_its_own_quality() {
         ..Default::default()
     };
     session
-        .start(profile, Box::new(SineAudioSource::new(44_100, true, 1024)), None)
+        .start(
+            profile,
+            Box::new(SineAudioSource::new(44_100, true, 1024)),
+            None,
+        )
         .unwrap();
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(8) && !matches!(session.state(), StreamState::Live { .. }) {
+    while start.elapsed() < Duration::from_secs(8)
+        && !matches!(session.state(), StreamState::Live { .. })
+    {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(matches!(session.state(), StreamState::Live { .. }));
@@ -344,7 +394,10 @@ async fn on_air_recording_uses_its_own_quality() {
     let dir = tempfile::tempdir().unwrap();
     let hi = dir.path().join("hi.mp3");
     session
-        .arm_recording(hi.to_string_lossy().to_string(), AudioConfigRules::record_config(320, false))
+        .arm_recording(
+            hi.to_string_lossy().to_string(),
+            AudioConfigRules::record_config(320, false),
+        )
         .unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     session.disarm_recording();
@@ -352,7 +405,10 @@ async fn on_air_recording_uses_its_own_quality() {
     // Same quality as the broadcast: the broadcast's own frames are kept.
     let same = dir.path().join("same.mp3");
     session
-        .arm_recording(same.to_string_lossy().to_string(), AudioConfigRules::record_config(64, true))
+        .arm_recording(
+            same.to_string_lossy().to_string(),
+            AudioConfigRules::record_config(64, true),
+        )
         .unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     session.stop_and_shutdown(false);

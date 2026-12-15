@@ -6,18 +6,22 @@
 //! Errors are short codes (`mic_denied`, `profile_host_required`, ...) the UI
 //! translates, or plain messages it shows as-is.
 
-use std::path::PathBuf;
-use std::sync::Arc;
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
 use streamy_core::audio::decoder::SUPPORTED_EXTENSIONS;
 use streamy_core::audio::pipeline::LevelFeedFn;
-use streamy_core::audio::player::{AddResult, PlayMode, PlayState, PlayerEvent, PlayerStatus, PlaylistPlayer, Track};
+use streamy_core::audio::player::{
+    AddResult, PlayMode, PlayState, PlayerEvent, PlayerStatus, PlaylistPlayer, Track,
+};
 use streamy_core::audio::source::AudioSource;
 use streamy_core::audio::switch::{InputControl, InputKind, SwitchSource};
-use streamy_core::core::audio_config_rules::{AudioConfig, AudioConfigRules, BroadcastMode, Codec, DjProtocol};
+use streamy_core::core::audio_config_rules::{
+    AudioConfig, AudioConfigRules, BroadcastMode, Codec, DjProtocol,
+};
 use streamy_core::core::level::LevelTap;
 use streamy_core::core::teardown_state::{RecordState, StreamState};
 use streamy_core::session::record_session::RecordSession;
@@ -97,7 +101,10 @@ where
 
 /// Resolve a stored secret: the sentinel means Credential Manager; any other
 /// non-empty value is the plaintext fallback written when the keyring failed.
-fn resolve_secret(stored: Option<&str>, keyring: impl FnOnce() -> Result<String, String>) -> Option<String> {
+fn resolve_secret(
+    stored: Option<&str>,
+    keyring: impl FnOnce() -> Result<String, String>,
+) -> Option<String> {
     match stored {
         Some(s) if s == KEYRING_SENTINEL => match keyring() {
             Ok(p) => Some(p),
@@ -183,13 +190,24 @@ impl AppState {
     }
 
     fn capture_active(&self) -> bool {
-        self.stream_session.is_active() || matches!(self.record_session.state(), RecordState::Recording { .. })
+        self.stream_session.is_active()
+            || matches!(self.record_session.state(), RecordState::Recording { .. })
     }
 
     /// Mic + playlist behind the live input switch, at the encoder's format.
-    fn switch_source(&self, device: Option<String>, sample_rate: u32, mono: bool) -> Box<dyn AudioSource> {
+    fn switch_source(
+        &self,
+        device: Option<String>,
+        sample_rate: u32,
+        mono: bool,
+    ) -> Box<dyn AudioSource> {
         Box::new(SwitchSource::new(
-            Box::new(CpalAudioSource::new(device, sample_rate, mono, self.input.clone())),
+            Box::new(CpalAudioSource::new(
+                device,
+                sample_rate,
+                mono,
+                self.input.clone(),
+            )),
             self.player.clone(),
             sample_rate,
             mono,
@@ -212,11 +230,17 @@ impl AppState {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let existing: Vec<String> = paths.into_iter().filter(|p| std::path::Path::new(p).is_file()).collect();
+        let existing: Vec<String> = paths
+            .into_iter()
+            .filter(|p| std::path::Path::new(p).is_file())
+            .collect();
         if !existing.is_empty() {
             let res = self.player.add_files(&existing);
             if !res.failed.is_empty() {
-                tracing::warn!("{} saved playlist file(s) could not be read", res.failed.len());
+                tracing::warn!(
+                    "{} saved playlist file(s) could not be read",
+                    res.failed.len()
+                );
             }
         }
     }
@@ -235,7 +259,8 @@ impl AppState {
 
     /// Speakers follow the player while it has a track loaded and monitoring is on.
     fn sync_monitor(&self) {
-        let want = self.prefs.lock().load().monitor_playlist && self.player.status().state != PlayState::Stopped;
+        let want = self.prefs.lock().load().monitor_playlist
+            && self.player.status().state != PlayState::Stopped;
         let mut monitor = self.monitor.lock();
         if want && monitor.is_none() {
             match MonitorOutput::start(self.player.clone()) {
@@ -272,7 +297,13 @@ impl AppState {
             PlayerEvent::TrackStarted(track) => self.announce_track(&track),
             PlayerEvent::TrackFailed { track, reason } => {
                 if let Some(h) = self.handle() {
-                    let _ = h.emit(EVENT_PLAYER_ERROR, PlayerErrorPayload { title: track.title, reason });
+                    let _ = h.emit(
+                        EVENT_PLAYER_ERROR,
+                        PlayerErrorPayload {
+                            title: track.title,
+                            reason,
+                        },
+                    );
                 }
             }
         }
@@ -286,7 +317,11 @@ impl AppState {
             return Err("mic_unavailable".into());
         }
         self.input.set_kind(kind);
-        let name = if kind == InputKind::Playlist { "playlist" } else { "mic" };
+        let name = if kind == InputKind::Playlist {
+            "playlist"
+        } else {
+            "mic"
+        };
         self.prefs.lock().update(|s| s.input_source = name.into())?;
         if kind == InputKind::Playlist && self.player.status().state == PlayState::Playing {
             if let Some(t) = self.player.current_track() {
@@ -309,7 +344,8 @@ impl AppState {
     pub fn start_mic_test(&self) -> Result<(), String> {
         self.stop_mic_test();
         let settings = self.prefs.lock().load();
-        let mut src = CpalAudioSource::new(settings.input_device_name, 44_100, true, self.input.clone());
+        let mut src =
+            CpalAudioSource::new(settings.input_device_name, 44_100, true, self.input.clone());
         let feed = self.level_feed();
         let input = self.input.clone();
         src.start(Box::new(move |pcm| {
@@ -320,7 +356,6 @@ impl AppState {
                     .map(|&s| (s as f32 * g).clamp(-32768.0, 32767.0) as i16)
                     .collect();
                 feed(streamy_core::core::level::LevelSnapshot {
-                    samples: Vec::new(),
                     rms_db: LevelTap::rms_db(&scaled),
                     peak_db: LevelTap::peak_db(&scaled),
                 });
@@ -336,8 +371,11 @@ impl AppState {
             return Ok(());
         }
         let settings = self.prefs.lock().load();
-        let quality = AudioConfigRules::record_config(settings.record_bitrate_kbps, settings.record_mono);
-        let path = self.recordings_dir().join(RecordSession::generate_filename());
+        let quality =
+            AudioConfigRules::record_config(settings.record_bitrate_kbps, settings.record_mono);
+        let path = self
+            .recordings_dir()
+            .join(RecordSession::generate_filename());
         self.stream_session
             .arm_recording(path.to_string_lossy().to_string(), quality)?;
         if let Some(h) = self.handle() {
@@ -363,7 +401,9 @@ impl AppState {
         let mode = BroadcastMode::parse(&profile.mode);
         let dj_protocol = DjProtocol::parse(&profile.dj_protocol);
         let password = resolve_secret(Some(&profile.password), || secrets::get_password(id));
-        let dj_password = resolve_secret(profile.dj_password.as_deref(), || secrets::get_dj_password(id));
+        let dj_password = resolve_secret(profile.dj_password.as_deref(), || {
+            secrets::get_dj_password(id)
+        });
 
         let needs_password = match mode {
             BroadcastMode::SOURCE => password.is_none(),
@@ -409,14 +449,19 @@ impl AppState {
         self.stream_session
             .start(stream_prof, audio_source, self.level_feed())?;
 
-        if self.input.kind() == InputKind::Playlist && self.player.status().state == PlayState::Playing {
+        if self.input.kind() == InputKind::Playlist
+            && self.player.status().state == PlayState::Playing
+        {
             if let Some(t) = self.player.current_track() {
                 self.announce_track(&t);
             }
         }
 
         if settings.selected_profile_id != Some(id) {
-            let _ = self.prefs.lock().update(|s| s.selected_profile_id = Some(id));
+            let _ = self
+                .prefs
+                .lock()
+                .update(|s| s.selected_profile_id = Some(id));
         }
 
         // Standalone recorder already running: don't record twice.
@@ -450,9 +495,16 @@ impl AppState {
         }
         self.stop_mic_test();
         let settings = self.prefs.lock().load();
-        let quality = AudioConfigRules::record_config(settings.record_bitrate_kbps, settings.record_mono);
-        let path = self.recordings_dir().join(RecordSession::generate_filename());
-        let source = self.switch_source(settings.input_device_name, quality.sample_rate_hz, quality.mono);
+        let quality =
+            AudioConfigRules::record_config(settings.record_bitrate_kbps, settings.record_mono);
+        let path = self
+            .recordings_dir()
+            .join(RecordSession::generate_filename());
+        let source = self.switch_source(
+            settings.input_device_name,
+            quality.sample_rate_hz,
+            quality.mono,
+        );
         self.record_session
             .start(quality, path, source, self.level_feed())
     }
@@ -473,14 +525,20 @@ impl AppState {
     }
 
     pub fn set_gain(&self, gain: f32) -> f32 {
-        let gain = if gain.is_finite() { gain.clamp(MIN_GAIN, MAX_GAIN) } else { 1.0 };
+        let gain = if gain.is_finite() {
+            gain.clamp(MIN_GAIN, MAX_GAIN)
+        } else {
+            1.0
+        };
         // Applied by the input switch to mic audio only; the pipeline stays at unity.
         self.input.set_mic_gain(gain)
     }
 
     /// Anything the user would notice an update restart interrupting.
     pub fn is_busy(&self) -> bool {
-        self.capture_active() || self.mic_test.lock().is_some() || self.player.status().state == PlayState::Playing
+        self.capture_active()
+            || self.mic_test.lock().is_some()
+            || self.player.status().state == PlayState::Playing
     }
 
     pub fn shutdown(&self) {
@@ -501,7 +559,10 @@ pub async fn get_status(state: State<'_, AppState>) -> Result<AppStatus, String>
 }
 
 #[tauri::command]
-pub async fn start_stream(state: State<'_, AppState>, profile_id: Option<i64>) -> Result<Option<String>, String> {
+pub async fn start_stream(
+    state: State<'_, AppState>,
+    profile_id: Option<i64>,
+) -> Result<Option<String>, String> {
     let st = state.inner().clone();
     blocking(move || st.start_stream(profile_id)).await
 }
@@ -554,7 +615,9 @@ pub async fn stop_recording(state: State<'_, AppState>) -> Result<(), String> {
 pub async fn start_mic_test(state: State<'_, AppState>) -> Result<(), String> {
     let st = state.inner().clone();
     blocking(move || {
-        if st.stream_session.is_active() || matches!(st.record_session.state(), RecordState::Recording { .. }) {
+        if st.stream_session.is_active()
+            || matches!(st.record_session.state(), RecordState::Recording { .. })
+        {
             return Ok(()); // the meter is already live
         }
         st.start_mic_test()
@@ -584,7 +647,10 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, Str
 }
 
 #[tauri::command]
-pub async fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
+pub async fn save_settings(
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
     let st = state.inner().clone();
     blocking(move || {
         let settings = settings.sanitized();
@@ -597,7 +663,8 @@ pub async fn save_settings(state: State<'_, AppState>, settings: AppSettings) ->
         }
 
         // A different mic only applies to the next capture; restart the test meter now.
-        if previous.input_device_name != settings.input_device_name && st.mic_test.lock().is_some() {
+        if previous.input_device_name != settings.input_device_name && st.mic_test.lock().is_some()
+        {
             let _ = st.start_mic_test();
         }
 
@@ -645,19 +712,6 @@ pub async fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileReco
             .list()
             .map(|v| v.into_iter().map(redact).collect())
             .map_err(|e| format!("Failed to list profiles: {e}"))
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn get_profile(state: State<'_, AppState>, id: i64) -> Result<Option<ProfileRecord>, String> {
-    let st = state.inner().clone();
-    blocking(move || {
-        st.db
-            .lock()
-            .get(id)
-            .map(|p| p.map(redact))
-            .map_err(|e| format!("Failed to get profile: {e}"))
     })
     .await
 }
@@ -747,7 +801,10 @@ pub fn validate_profile(mut p: ProfileRecord) -> Result<ProfileRecord, String> {
 }
 
 #[tauri::command]
-pub async fn save_profile(state: State<'_, AppState>, profile: ProfileRecord) -> Result<i64, String> {
+pub async fn save_profile(
+    state: State<'_, AppState>,
+    profile: ProfileRecord,
+) -> Result<i64, String> {
     let st = state.inner().clone();
     blocking(move || save_profile_blocking(&st, profile)).await
 }
@@ -771,17 +828,27 @@ fn save_profile_blocking(st: &AppState, profile: ProfileRecord) -> Result<i64, S
 
     // Blank password fields mean "unchanged": the UI never receives the stored
     // secret, so it can only send a new one.
-    record.password = existing.as_ref().map(|e| e.password.clone()).unwrap_or_default();
+    record.password = existing
+        .as_ref()
+        .map(|e| e.password.clone())
+        .unwrap_or_default();
     record.dj_password = existing.as_ref().and_then(|e| e.dj_password.clone());
     record.admin_user = existing.as_ref().and_then(|e| e.admin_user.clone());
     record.admin_password = existing.as_ref().and_then(|e| e.admin_password.clone());
 
     let id = if let Some(ref e) = existing {
         record.id = e.id;
-        st.db.lock().update(&record).map_err(|e| format!("Failed to update profile: {e}"))?;
+        st.db
+            .lock()
+            .update(&record)
+            .map_err(|e| format!("Failed to update profile: {e}"))?;
         e.id
     } else {
-        let id = st.db.lock().insert(&record).map_err(|e| format!("Failed to insert profile: {e}"))?;
+        let id = st
+            .db
+            .lock()
+            .insert(&record)
+            .map_err(|e| format!("Failed to insert profile: {e}"))?;
         record.id = id;
         id
     };
@@ -802,14 +869,19 @@ fn save_profile_blocking(st: &AppState, profile: ProfileRecord) -> Result<i64, S
         record.dj_password = Some(match secrets::set_dj_password(id, &new_dj_password) {
             Ok(()) => KEYRING_SENTINEL.into(),
             Err(e) => {
-                tracing::warn!("keyring write failed for DJ password, storing in the local database: {e}");
+                tracing::warn!(
+                    "keyring write failed for DJ password, storing in the local database: {e}"
+                );
                 new_dj_password
             }
         });
         changed = true;
     }
     if changed {
-        st.db.lock().update(&record).map_err(|e| format!("Failed to update profile: {e}"))?;
+        st.db
+            .lock()
+            .update(&record)
+            .map_err(|e| format!("Failed to update profile: {e}"))?;
     }
 
     // First profile becomes the selected one.
@@ -879,7 +951,10 @@ pub async fn get_player(state: State<'_, AppState>) -> Result<PlayerSnapshot, St
 
 /// Native multi-file picker; `None` when the user cancels.
 #[tauri::command]
-pub async fn playlist_pick_files(app: AppHandle, state: State<'_, AppState>) -> Result<Option<AddResult>, String> {
+pub async fn playlist_pick_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<AddResult>, String> {
     use tauri_plugin_dialog::DialogExt;
     let st = state.inner().clone();
     blocking(move || {
@@ -901,7 +976,10 @@ pub async fn playlist_pick_files(app: AppHandle, state: State<'_, AppState>) -> 
 
 /// Add dropped files; folders and unsupported types are skipped.
 #[tauri::command]
-pub async fn playlist_add(state: State<'_, AppState>, paths: Vec<String>) -> Result<AddResult, String> {
+pub async fn playlist_add(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<AddResult, String> {
     let st = state.inner().clone();
     blocking(move || {
         let audio: Vec<String> = paths
@@ -909,10 +987,9 @@ pub async fn playlist_add(state: State<'_, AppState>, paths: Vec<String>) -> Res
             .filter(|p| {
                 let path = std::path::Path::new(p);
                 path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| SUPPORTED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+                    && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        SUPPORTED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())
+                    })
             })
             .collect();
         Ok(st.player.add_files(&audio))
@@ -998,7 +1075,11 @@ pub async fn player_seek(state: State<'_, AppState>, secs: f64) -> Result<(), St
 pub async fn player_set_volume(state: State<'_, AppState>, volume: f32) -> Result<f32, String> {
     let st = state.inner().clone();
     blocking(move || {
-        let v = st.player.set_volume(if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 });
+        let v = st.player.set_volume(if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        });
         st.prefs.lock().update(|s| s.player_volume = v)?;
         Ok(v)
     })
@@ -1006,7 +1087,10 @@ pub async fn player_set_volume(state: State<'_, AppState>, volume: f32) -> Resul
 }
 
 #[tauri::command]
-pub async fn player_set_play_mode(state: State<'_, AppState>, mode: PlayMode) -> Result<(), String> {
+pub async fn player_set_play_mode(
+    state: State<'_, AppState>,
+    mode: PlayMode,
+) -> Result<(), String> {
     let st = state.inner().clone();
     blocking(move || {
         st.player.set_play_mode(mode);
@@ -1022,7 +1106,9 @@ pub fn get_lame_notice() -> String {
 }
 
 #[tauri::command]
-pub fn get_update_status(tracker: State<'_, crate::updater::UpdateTracker>) -> crate::updater::UpdateStatus {
+pub fn get_update_status(
+    tracker: State<'_, crate::updater::UpdateTracker>,
+) -> crate::updater::UpdateStatus {
     tracker.status()
 }
 
@@ -1106,10 +1192,18 @@ mod tests {
     #[test]
     fn blank_host_is_rejected_and_blank_name_defaults_to_host() {
         assert_eq!(
-            validate_profile(ProfileRecord { host: "  ".into(), ..base() }).unwrap_err(),
+            validate_profile(ProfileRecord {
+                host: "  ".into(),
+                ..base()
+            })
+            .unwrap_err(),
             "profile_host_required"
         );
-        let p = validate_profile(ProfileRecord { name: " ".into(), ..base() }).unwrap();
+        let p = validate_profile(ProfileRecord {
+            name: " ".into(),
+            ..base()
+        })
+        .unwrap();
         assert_eq!(p.name, "radio.example.com");
     }
 
@@ -1156,7 +1250,11 @@ mod tests {
         let p = validate_profile(dj("http://radio.example.com:8015")).unwrap();
         assert_eq!((p.port, p.dj_port), (8015, None));
         // Source profiles never used it.
-        let p = validate_profile(ProfileRecord { mode: "SOURCE".into(), ..dj("radio.example.com") }).unwrap();
+        let p = validate_profile(ProfileRecord {
+            mode: "SOURCE".into(),
+            ..dj("radio.example.com")
+        })
+        .unwrap();
         assert_eq!((p.port, p.dj_port), (8000, None));
     }
 
@@ -1174,9 +1272,18 @@ mod tests {
 
     #[test]
     fn resolve_secret_never_leaks_the_sentinel() {
-        assert_eq!(resolve_secret(Some(KEYRING_SENTINEL), || Err("no entry".into())), None);
-        assert_eq!(resolve_secret(Some(KEYRING_SENTINEL), || Ok("k".into())), Some("k".into()));
-        assert_eq!(resolve_secret(Some("plain"), || Ok("k".into())), Some("plain".into()));
+        assert_eq!(
+            resolve_secret(Some(KEYRING_SENTINEL), || Err("no entry".into())),
+            None
+        );
+        assert_eq!(
+            resolve_secret(Some(KEYRING_SENTINEL), || Ok("k".into())),
+            Some("k".into())
+        );
+        assert_eq!(
+            resolve_secret(Some("plain"), || Ok("k".into())),
+            Some("plain".into())
+        );
         assert_eq!(resolve_secret(Some(""), || Ok("k".into())), None);
     }
 }

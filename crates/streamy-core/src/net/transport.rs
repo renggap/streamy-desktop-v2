@@ -1,21 +1,21 @@
 //! StreamTransport: dedicated worker thread, bounded drop-newest channel, auto-reconnect backoff ladder.
 //! Pinned to match Android `StreamTransport.kt` and `StreamTransportBackoffTest.kt`.
 
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use parking_lot::Mutex;
 use tokio::sync::{mpsc, Notify};
 
 use crate::core::backoff::{next_backoff_ms, CAPACITY, MAX_ATTEMPTS};
 use crate::core::teardown_state::TransportState;
 use crate::net::client::SourceClientError;
 
-pub type ConnectFn = Arc<dyn Fn() -> Result<(), SourceClientError> + Send + Sync>;
-pub type SendFn = Arc<dyn Fn(&[u8]) -> Result<(), SourceClientError> + Send + Sync>;
-pub type StateFn = Arc<dyn Fn(TransportState) + Send + Sync>;
-pub type BackoffFn = Arc<dyn Fn(u32) -> u64 + Send + Sync>;
-pub type ExitFn = Box<dyn FnOnce() + Send>;
+type ConnectFn = Arc<dyn Fn() -> Result<(), SourceClientError> + Send + Sync>;
+type SendFn = Arc<dyn Fn(&[u8]) -> Result<(), SourceClientError> + Send + Sync>;
+type StateFn = Arc<dyn Fn(TransportState) + Send + Sync>;
+type BackoffFn = Arc<dyn Fn(u32) -> u64 + Send + Sync>;
+type ExitFn = Box<dyn FnOnce() + Send>;
 
 /// How hard the worker tries to (re)establish the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +106,7 @@ impl StreamTransport {
         self.bytes_sent.load(Ordering::SeqCst)
     }
 
+    /// Observable stop flag: pinned by tests/invariants.rs (enqueue after stop).
     pub fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
     }
@@ -122,7 +123,9 @@ impl StreamTransport {
             Err(mpsc::error::TrySendError::Full(_)) => {
                 // Drop newest: increment drop count and report backpressure
                 let current_drops = self.drops.fetch_add(1, Ordering::SeqCst) + 1;
-                (self.on_state)(TransportState::Backpressure { drops: current_drops });
+                (self.on_state)(TransportState::Backpressure {
+                    drops: current_drops,
+                });
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 // Channel closed (stopped) -> silent: do not bump drops, do not emit Backpressure
@@ -172,7 +175,9 @@ impl StreamTransport {
                             tokio::task::spawn_blocking(move || connect())
                                 .await
                                 .unwrap_or_else(|e| {
-                                    Err(SourceClientError::Protocol(format!("connect task failed: {e}")))
+                                    Err(SourceClientError::Protocol(format!(
+                                        "connect task failed: {e}"
+                                    )))
                                 })
                         };
 

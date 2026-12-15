@@ -39,17 +39,34 @@ fn main() {
     // generates config.h via ./configure elsewhere; we ship both as config_*.h
     // and copy the right one into OUT_DIR so no config.h lives next to the
     // sources (quoted includes search the including file's directory first).
-    let config_src = if target.contains("windows") { "configMS.h" } else { "config_unix.h" };
-    std::fs::copy(manifest_dir.join("vendor").join("lame").join(config_src), out_dir.join("config.h"))
-        .expect("copy LAME config header");
+    let config_src = if target.contains("windows") {
+        "configMS.h"
+    } else {
+        "config_unix.h"
+    };
+    std::fs::copy(
+        manifest_dir.join("vendor").join("lame").join(config_src),
+        out_dir.join("config.h"),
+    )
+    .expect("copy LAME config header");
 
-    let prebuilt_dist = manifest_dir.join("..").join("..").join("target").join("lame-dist");
+    let prebuilt_dist = manifest_dir
+        .join("..")
+        .join("..")
+        .join("target")
+        .join("lame-dist");
     if target.contains("windows")
         && prebuilt_dist.join("mp3lame.lib").exists()
         && prebuilt_dist.join("libmp3lame.dll").exists()
     {
-        let _ = std::fs::copy(prebuilt_dist.join("mp3lame.lib"), out_dir.join("mp3lame.lib"));
-        let _ = std::fs::copy(prebuilt_dist.join("libmp3lame.dll"), out_dir.join("libmp3lame.dll"));
+        let _ = std::fs::copy(
+            prebuilt_dist.join("mp3lame.lib"),
+            out_dir.join("mp3lame.lib"),
+        );
+        let _ = std::fs::copy(
+            prebuilt_dist.join("libmp3lame.dll"),
+            out_dir.join("libmp3lame.dll"),
+        );
         println!("cargo:rustc-link-search=native={}", out_dir.display());
         println!("cargo:rustc-link-lib=dylib=mp3lame");
         return;
@@ -76,7 +93,8 @@ fn main() {
             let lib_out = out_dir.join("mp3lame.lib");
 
             let mut link_cmd = Command::new("link.exe");
-            link_cmd.arg("/DLL")
+            link_cmd
+                .arg("/DLL")
                 .arg(format!("/DEF:{}", def_file.display()))
                 .arg(format!("/OUT:{}", dll_out.display()))
                 .arg(format!("/IMPLIB:{}", lib_out.display()))
@@ -86,7 +104,9 @@ fn main() {
                 link_cmd.arg(obj);
             }
 
-            let status = link_cmd.status().expect("Failed to execute link.exe for libmp3lame.dll");
+            let status = link_cmd
+                .status()
+                .expect("Failed to execute link.exe for libmp3lame.dll");
             if !status.success() {
                 panic!("link.exe failed to create libmp3lame.dll");
             }
@@ -103,7 +123,8 @@ fn main() {
 
             let mut cmd = Command::new("gcc");
             cmd.arg("-shared")
-                .arg("-o").arg(&dll_out)
+                .arg("-o")
+                .arg(&dll_out)
                 .arg(format!("-Wl,--out-implib,{}", implib_out.display()))
                 .arg(&def_file);
 
@@ -111,7 +132,9 @@ fn main() {
                 cmd.arg(obj);
             }
 
-            let status = cmd.status().expect("Failed to execute gcc for libmp3lame.dll");
+            let status = cmd
+                .status()
+                .expect("Failed to execute gcc for libmp3lame.dll");
             if !status.success() {
                 panic!("gcc failed to create libmp3lame.dll");
             }
@@ -126,8 +149,7 @@ fn main() {
 
         let compiler = build.get_compiler();
         let mut cmd = compiler.to_command();
-        cmd.arg("-shared")
-            .arg("-o").arg(&so_out);
+        cmd.arg("-shared").arg("-o").arg(&so_out);
 
         for obj in &objs {
             cmd.arg(obj);

@@ -36,11 +36,7 @@ extern "C" {
         mp3buf_size: c_int,
     ) -> c_int;
 
-    pub fn lame_encode_flush(
-        handle: LameHandle,
-        mp3buf: *mut c_uchar,
-        size: c_int,
-    ) -> c_int;
+    pub fn lame_encode_flush(handle: LameHandle, mp3buf: *mut c_uchar, size: c_int) -> c_int;
 
     pub fn lame_close(handle: LameHandle) -> c_int;
     pub fn get_lame_version() -> *const c_char;
@@ -77,8 +73,6 @@ unsafe impl Send for Mp3Encoder {}
 unsafe impl Sync for Mp3Encoder {}
 
 impl Mp3Encoder {
-    pub const MIME: &'static str = "audio/mpeg";
-
     /// Initialize LAME with exact parameters matching Android's `lame_jni.cpp`:
     /// quality = 5, out_samplerate pinned to configured input rate.
     pub fn new(sample_rate_hz: u32, bitrate_kbps: u32, mono: bool) -> Result<Self, LameError> {
@@ -192,9 +186,7 @@ impl Mp3Encoder {
         }
 
         let mut out_buf = vec![0u8; 7200];
-        let written = unsafe {
-            lame_encode_flush(self.handle, out_buf.as_mut_ptr(), 7200)
-        };
+        let written = unsafe { lame_encode_flush(self.handle, out_buf.as_mut_ptr(), 7200) };
 
         if written < 0 {
             return Err(LameError::FlushFailed(written));

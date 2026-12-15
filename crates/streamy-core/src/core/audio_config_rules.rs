@@ -83,40 +83,41 @@ impl AudioConfigRules {
         codec == Codec::MP3 && bitrate_kbps <= 24
     }
 
-    /// Sample rates the picker should offer for a codec+bitrate.
-    pub fn valid_sample_rates_for(codec: Codec, bitrate_kbps: u32) -> &'static [u32] {
-        if Self::mp3_needs_mpeg2(codec, bitrate_kbps) {
-            Self::MPEG2_SAMPLE_RATES
-        } else {
-            Self::SAMPLE_RATES
-        }
-    }
-
     /// Recording format for a chosen bitrate; unknown bitrates fall back to 128 kbps.
     pub fn record_config(bitrate_kbps: u32, mono: bool) -> AudioConfig {
         AudioConfig {
             codec: Codec::MP3,
-            bitrate_kbps: if Self::RECORD_BITRATES.contains(&bitrate_kbps) { bitrate_kbps } else { 128 },
+            bitrate_kbps: if Self::RECORD_BITRATES.contains(&bitrate_kbps) {
+                bitrate_kbps
+            } else {
+                128
+            },
             sample_rate_hz: Self::RECORD_SAMPLE_RATE,
             mono,
         }
     }
 
     /// Auto-correct impossible combos — never errors. MP3 16/24 + >24 kHz -> clamp to nearest <= 24 kHz.
+    /// AAC 16/24 kbps (HE-AAC) -> force mono (needs_he_aac's own rule; the
+    /// Android app only ever exposed HE-AAC mono).
+    /// Note: bitrate LIST membership is not combo-corrected — the record path
+    /// passes RECORD_BITRATES (up to 320) through here and the encoder takes
+    /// them; validate() list checks apply to the streaming picker only.
     pub fn clamp(c: AudioConfig) -> AudioConfig {
-        if Self::mp3_needs_mpeg2(c.codec, c.bitrate_kbps)
-            && !Self::MPEG2_SAMPLE_RATES.contains(&c.sample_rate_hz)
+        let mut out = c;
+        if Self::mp3_needs_mpeg2(out.codec, out.bitrate_kbps)
+            && !Self::MPEG2_SAMPLE_RATES.contains(&out.sample_rate_hz)
         {
             let nearest = *Self::MPEG2_SAMPLE_RATES
                 .iter()
-                .min_by_key(|&&rate| (rate as i64 - c.sample_rate_hz as i64).abs())
+                .min_by_key(|&&rate| (rate as i64 - out.sample_rate_hz as i64).abs())
                 .unwrap();
-            return AudioConfig {
-                sample_rate_hz: nearest,
-                ..c
-            };
+            out.sample_rate_hz = nearest;
         }
-        c
+        if Self::needs_he_aac(out.codec, out.bitrate_kbps) && !out.mono {
+            out.mono = true;
+        }
+        out
     }
 
     /// Icecast source mounts don't accept ADTS/AAC — only MP3 is supported there.
@@ -216,6 +217,46 @@ mod tests {
     }
 
     #[test]
+    fn clamp_forces_mono_for_he_aac_low_bitrates() {
+        // HE-AAC (AAC <= 24 kbps) requires mono; clamp must auto-correct.
+        let c = AudioConfig {
+            codec: Codec::AAC,
+            bitrate_kbps: 16,
+            sample_rate_hz: 16_000,
+            mono: false,
+        };
+        let out = AudioConfigRules::clamp(c);
+        assert!(out.mono, "{out:?}");
+        assert!(AudioConfigRules::validate(out).is_ok(), "{out:?}");
+
+        let c24 = AudioConfig {
+            codec: Codec::AAC,
+            bitrate_kbps: 24,
+            sample_rate_hz: 44_100,
+            mono: false,
+        };
+        let out24 = AudioConfigRules::clamp(c24);
+        assert!(out24.mono, "{out24:?}");
+        assert!(AudioConfigRules::validate(out24).is_ok(), "{out24:?}");
+
+        // Higher AAC bitrates and all MP3 bitrates keep the requested channels.
+        let stereo = AudioConfig {
+            codec: Codec::AAC,
+            bitrate_kbps: 32,
+            sample_rate_hz: 44_100,
+            mono: false,
+        };
+        assert!(!AudioConfigRules::clamp(stereo).mono);
+        let mp3 = AudioConfig {
+            codec: Codec::MP3,
+            bitrate_kbps: 16,
+            sample_rate_hz: 22_050,
+            mono: false,
+        };
+        assert!(!AudioConfigRules::clamp(mp3).mono);
+    }
+
+    #[test]
     fn clamp_mp3_low_bitrate_down_to_mpeg2() {
         let c1 = AudioConfig {
             codec: Codec::MP3,
@@ -263,9 +304,18 @@ mod tests {
 
     #[test]
     fn icecast_rejects_aac() {
-        assert!(!AudioConfigRules::is_supported(Codec::AAC, DjProtocol::ICECAST));
-        assert!(AudioConfigRules::is_supported(Codec::MP3, DjProtocol::ICECAST));
-        assert!(AudioConfigRules::is_supported(Codec::AAC, DjProtocol::ULTRAVOX));
+        assert!(!AudioConfigRules::is_supported(
+            Codec::AAC,
+            DjProtocol::ICECAST
+        ));
+        assert!(AudioConfigRules::is_supported(
+            Codec::MP3,
+            DjProtocol::ICECAST
+        ));
+        assert!(AudioConfigRules::is_supported(
+            Codec::AAC,
+            DjProtocol::ULTRAVOX
+        ));
     }
 
     #[test]

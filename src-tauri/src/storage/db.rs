@@ -1,20 +1,34 @@
 //! SQLite persistence for server profiles.
 //! Schema matches Android `ProfileEntity`, plus station metadata columns.
 
-use std::path::Path;
 use rusqlite::{params, Connection, Result, Row};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// Stored in the password columns when the real secret lives in Credential Manager.
 pub const KEYRING_SENTINEL: &str = "credential_manager";
 
-fn default_sid() -> u32 { 1 }
-fn default_codec() -> String { "MP3".to_string() }
-fn default_bitrate() -> u32 { 64 }
-fn default_sample_rate() -> u32 { 44100 }
-fn default_mode() -> String { "SOURCE".to_string() }
-fn default_dj_protocol() -> String { "ULTRAVOX".to_string() }
-fn default_true() -> bool { true }
+fn default_sid() -> u32 {
+    1
+}
+fn default_codec() -> String {
+    "MP3".to_string()
+}
+fn default_bitrate() -> u32 {
+    64
+}
+fn default_sample_rate() -> u32 {
+    44100
+}
+fn default_mode() -> String {
+    "SOURCE".to_string()
+}
+fn default_dj_protocol() -> String {
+    "ULTRAVOX".to_string()
+}
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileRecord {
@@ -132,7 +146,10 @@ fn from_row(row: &Row<'_>) -> Result<ProfileRecord> {
         stream_name: row.get::<_, Option<String>>(19)?.unwrap_or_default(),
         genre: row.get::<_, Option<String>>(20)?.unwrap_or_default(),
         station_url: row.get::<_, Option<String>>(21)?.unwrap_or_default(),
-        is_public: row.get::<_, Option<i64>>(22)?.map(|v| v != 0).unwrap_or(true),
+        is_public: row
+            .get::<_, Option<i64>>(22)?
+            .map(|v| v != 0)
+            .unwrap_or(true),
         has_password: false,
         has_dj_password: false,
     })
@@ -198,8 +215,10 @@ impl ProfileDb {
             |row| row.get(0),
         )?;
         if has_col == 0 {
-            self.conn
-                .execute(&format!("ALTER TABLE profiles ADD COLUMN {name} {decl}"), [])?;
+            self.conn.execute(
+                &format!("ALTER TABLE profiles ADD COLUMN {name} {decl}"),
+                [],
+            )?;
         }
         Ok(())
     }
@@ -295,7 +314,8 @@ impl ProfileDb {
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
-        self.conn.execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -373,8 +393,144 @@ mod tests {
 
     #[test]
     fn serde_defaults_match_db_defaults() {
-        let p: ProfileRecord = serde_json::from_str(r#"{"name":"x","host":"h","port":8000}"#).unwrap();
+        let p: ProfileRecord =
+            serde_json::from_str(r#"{"name":"x","host":"h","port":8000}"#).unwrap();
         assert_eq!(p.mode, "SOURCE");
         assert_eq!(p.dj_protocol, "ULTRAVOX");
+    }
+
+    // ---- invariant hunt (14): for any historical schema version, open+
+    // init() migrates to the current column set and preserves every row.
+    // Old schemas are rebuilt verbatim from git history of db.rs.
+
+    /// Builds the oldest known schema (pre-`dj_password`, pre-station columns).
+    fn legacy_conn_v0() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, \
+             host TEXT NOT NULL, port INTEGER NOT NULL, sid INTEGER NOT NULL, password TEXT NOT NULL, \
+             mount TEXT NOT NULL, codec TEXT NOT NULL, bitrate_kbps INTEGER NOT NULL, \
+             sample_rate_hz INTEGER NOT NULL, mono INTEGER NOT NULL, admin_user TEXT, \
+             admin_password TEXT, mode TEXT NOT NULL DEFAULT 'SOURCE', dj_user TEXT, dj_port INTEGER, \
+             dj_protocol TEXT NOT NULL DEFAULT 'ULTRAVOX', dj_mount TEXT)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO profiles (name, host, port, sid, password, mount, codec, bitrate_kbps, \
+             sample_rate_hz, mono, admin_user, admin_password, mode, dj_user, dj_port, dj_protocol, dj_mount) \
+             VALUES ('A', 'h1', 8000, 1, 'p1', '/m1', 'MP3', 64, 44100, 1, 'root', 'ap', 'SOURCE', 'dj', 8002, 'ULTRAVOX', '/x')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO profiles (name, host, port, sid, password, mount, codec, bitrate_kbps, \
+             sample_rate_hz, mono) VALUES ('B', 'h2', 8001, 2, 'p2', '', 'AAC', 32, 22050, 0)",
+            [],
+        )
+        .unwrap();
+        conn
+    }
+
+    /// (14) Migration: every old-schema row survives with original values, new
+    /// columns get the declared defaults, and the migrated table accepts
+    /// inserts using the full current column list.
+    #[test]
+    fn invariant_db_migration_preserves_rows_and_yields_current_schema() {
+        let conn = legacy_conn_v0();
+        let db = ProfileDb { conn };
+        db.init().unwrap(); // migration
+
+        let rows = db.list().unwrap();
+        assert_eq!(rows.len(), 2, "rows lost in migration");
+
+        let a = rows.iter().find(|p| p.name == "A").expect("row A survived");
+        assert_eq!(a.host, "h1");
+        assert_eq!(a.port, 8000);
+        assert_eq!(a.password, "p1");
+        assert_eq!(a.admin_user.as_deref(), Some("root"));
+        assert_eq!(a.dj_user.as_deref(), Some("dj"));
+        assert_eq!(a.dj_port, Some(8002));
+        assert_eq!(a.codec, "MP3");
+        assert_eq!(a.bitrate_kbps, 64);
+        // New columns defaulted.
+        assert_eq!(a.dj_password, None);
+        assert_eq!(a.stream_name, "");
+        assert_eq!(a.genre, "");
+        assert_eq!(a.station_url, "");
+        assert!(a.is_public);
+
+        let b = rows.iter().find(|p| p.name == "B").expect("row B survived");
+        assert!(!b.mono);
+        assert_eq!(b.sample_rate_hz, 22_050);
+
+        // Current schema accepts full-column inserts and updates.
+        let mut new_p = ProfileRecord {
+            name: "C".into(),
+            host: "h3".into(),
+            dj_password: Some("s".into()),
+            stream_name: "S".into(),
+            genre: "G".into(),
+            station_url: "http://u".into(),
+            is_public: false,
+            ..Default::default()
+        };
+        let id = db.insert(&new_p).unwrap();
+        new_p.id = id;
+        new_p.genre = "G2".into();
+        db.update(&new_p).unwrap();
+        let got = db.get(id).unwrap().expect("insert after migration");
+        assert_eq!(got.genre, "G2");
+        assert!(!got.is_public);
+        assert_eq!(got.dj_password.as_deref(), Some("s"));
+    }
+
+    /// (14) Migration is idempotent: init() twice leaves one schema, one row set.
+    #[test]
+    fn invariant_db_migration_idempotent() {
+        let conn = legacy_conn_v0();
+        let db = ProfileDb { conn };
+        db.init().unwrap();
+        db.init().unwrap();
+        db.init().unwrap();
+        assert_eq!(db.list().unwrap().len(), 2);
+        // Column added exactly once.
+        let cols: Vec<String> = db
+            .conn
+            .prepare("SELECT name FROM pragma_table_info('profiles')")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            cols.iter().filter(|c| c.as_str() == "stream_name").count(),
+            1
+        );
+        assert_eq!(cols.len(), COLUMNS.split(',').count());
+    }
+
+    /// (14) Missing-DB open creates the current schema from scratch (fresh
+    /// install path), matching the migrated shape.
+    #[test]
+    fn invariant_db_fresh_open_matches_migrated_schema() {
+        let fresh = ProfileDb::open_in_memory().unwrap();
+        let migrated = ProfileDb {
+            conn: legacy_conn_v0(),
+        };
+        migrated.init().unwrap();
+        let cols = |db: &ProfileDb| -> Vec<String> {
+            let mut v: Vec<String> = db
+                .conn
+                .prepare("SELECT name FROM pragma_table_info('profiles') ORDER BY cid")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            v.sort();
+            v
+        };
+        assert_eq!(cols(&fresh), cols(&migrated));
     }
 }

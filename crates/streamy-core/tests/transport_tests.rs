@@ -1,7 +1,7 @@
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use parking_lot::Mutex;
 use streamy_core::core::teardown_state::TransportState;
 use streamy_core::net::client::SourceClientError;
 use streamy_core::net::transport::StreamTransport;
@@ -15,7 +15,12 @@ async fn test_reported_backoff_equals_slept_delay() {
     let sleep_clone = sleep_log.clone();
 
     let transport = StreamTransport::new(
-        Arc::new(|| Err(SourceClientError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")))),
+        Arc::new(|| {
+            Err(SourceClientError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "refused",
+            )))
+        }),
         Arc::new(|_| Ok(())),
         Arc::new(move |state| {
             obs_clone.lock().push(state);
@@ -60,7 +65,12 @@ async fn test_reconnect_emits_connecting_then_backoff() {
     let obs_clone = observed_states.clone();
 
     let transport = StreamTransport::new(
-        Arc::new(|| Err(SourceClientError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")))),
+        Arc::new(|| {
+            Err(SourceClientError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "refused",
+            )))
+        }),
         Arc::new(|_| Ok(())),
         Arc::new(move |state| {
             obs_clone.lock().push(state);
@@ -102,7 +112,10 @@ async fn test_transport_gives_up_after_max_attempts_and_emits_failed() {
     let transport = StreamTransport::new(
         Arc::new(move || {
             attempts_clone.fetch_add(1, Ordering::SeqCst);
-            Err(SourceClientError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")))
+            Err(SourceClientError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "refused",
+            )))
         }),
         Arc::new(|_| Ok(())),
         Arc::new(move |state| {
@@ -153,7 +166,10 @@ async fn test_stop_during_backoff_ends_loop_immediately() {
     let transport = StreamTransport::new(
         Arc::new(move || {
             attempts_clone.fetch_add(1, Ordering::SeqCst);
-            Err(SourceClientError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")))
+            Err(SourceClientError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "refused",
+            )))
         }),
         Arc::new(|_| Ok(())),
         Arc::new(move |state| {
@@ -192,7 +208,12 @@ async fn test_enqueue_after_stop_is_suppressed_not_backpressure() {
     let obs_clone = observed_states.clone();
 
     let transport = StreamTransport::new(
-        Arc::new(|| Err(SourceClientError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")))),
+        Arc::new(|| {
+            Err(SourceClientError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "refused",
+            )))
+        }),
         Arc::new(|_| Ok(())),
         Arc::new(move |state| {
             obs_clone.lock().push(state);
@@ -225,7 +246,9 @@ async fn test_enqueue_after_stop_is_suppressed_not_backpressure() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let states = observed_states.lock().clone();
-    assert!(!states.iter().any(|s| matches!(s, TransportState::Backpressure { .. })));
+    assert!(!states
+        .iter()
+        .any(|s| matches!(s, TransportState::Backpressure { .. })));
     assert_eq!(transport.dropped_frames(), drops_before);
 }
 
@@ -240,7 +263,10 @@ async fn test_no_terminal_state_after_stop() {
     let transport = StreamTransport::new(
         Arc::new(move || {
             if fail_clone.load(Ordering::SeqCst) {
-                Err(SourceClientError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")))
+                Err(SourceClientError::Io(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "refused",
+                )))
             } else {
                 Ok(())
             }
@@ -285,7 +311,9 @@ async fn test_protocol_exception_fails_fast_without_retries() {
     let transport = StreamTransport::new(
         Arc::new(move || {
             attempts_clone.fetch_add(1, Ordering::SeqCst);
-            Err(SourceClientError::Protocol("auth NAK: Bad password".to_string()))
+            Err(SourceClientError::Protocol(
+                "auth NAK: Bad password".to_string(),
+            ))
         }),
         Arc::new(|_| Ok(())),
         Arc::new(move |state| {
@@ -346,7 +374,10 @@ fn test_start_works_outside_tokio_context() {
 
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while !started.load(Ordering::SeqCst) {
-        assert!(std::time::Instant::now() < deadline, "worker never connected");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker never connected"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 

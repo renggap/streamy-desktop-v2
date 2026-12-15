@@ -2,11 +2,11 @@
 //! Accepts any common device sample format, then noise suppression and
 //! downmix/upmix + rubato resampling to the encoder's format via `MicProcessor`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use streamy_core::audio::denoise::MicProcessor;
 use streamy_core::audio::source::{AudioSource, FrameCallback};
@@ -32,7 +32,12 @@ pub struct CpalAudioSource {
 
 impl CpalAudioSource {
     /// `control` supplies the live noise-suppression level.
-    pub fn new(device_name: Option<String>, target_sample_rate: u32, target_mono: bool, control: Arc<InputControl>) -> Self {
+    pub fn new(
+        device_name: Option<String>,
+        target_sample_rate: u32,
+        target_mono: bool,
+        control: Arc<InputControl>,
+    ) -> Self {
         Self {
             device_name,
             target_sample_rate,
@@ -71,7 +76,8 @@ impl CpalAudioSource {
             // device beats refusing to go on air.
             tracing::warn!("input device {name:?} not found, using the default device");
         }
-        host.default_input_device().ok_or_else(|| "mic_not_found".to_string())
+        host.default_input_device()
+            .ok_or_else(|| "mic_not_found".to_string())
     }
 }
 
@@ -153,7 +159,13 @@ impl AudioSource for CpalAudioSource {
         let in_rate = config.sample_rate.0;
         let in_channels = config.channels as usize;
         let out_channels = if self.target_mono { 1 } else { 2 };
-        let converter = MicProcessor::new(in_rate, in_channels, self.target_sample_rate, out_channels, self.control.clone())?;
+        let converter = MicProcessor::new(
+            in_rate,
+            in_channels,
+            self.target_sample_rate,
+            out_channels,
+            self.control.clone(),
+        )?;
 
         self.running.store(true, Ordering::SeqCst);
         let running = self.running.clone();

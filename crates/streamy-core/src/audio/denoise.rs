@@ -6,9 +6,9 @@
 //! by RNNoise's own 480-sample latency so the two never comb-filter, and the
 //! blend ramps over a block so changing it live doesn't click.
 
-use std::sync::Arc;
 use nnnoiseless::DenoiseState;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::audio::resample::CaptureConverter;
 use crate::audio::switch::InputControl;
@@ -126,7 +126,11 @@ impl MicProcessor {
                 };
                 for i in 0..BLOCK {
                     let dry = lane.prev[i];
-                    let w = if warm { from + (target - from) * (i as f32 / BLOCK as f32) } else { 0.0 };
+                    let w = if warm {
+                        from + (target - from) * (i as f32 / BLOCK as f32)
+                    } else {
+                        0.0
+                    };
                     self.block[i * ch + c] = (dry + (lane.wet[i] - dry) * w) / SCALE;
                 }
                 ramped = warm;
@@ -202,14 +206,22 @@ mod tests {
     fn strength_blends_rnnoise_output_with_the_aligned_original() {
         let input = noise(BLOCK * 20, 0.05, &mut 2);
         let wet = rnnoise(&input);
-        for level in [NoiseSuppression::Low, NoiseSuppression::Medium, NoiseSuppression::High] {
+        for level in [
+            NoiseSuppression::Low,
+            NoiseSuppression::Medium,
+            NoiseSuppression::High,
+        ] {
             let out = run(level, &input);
             let w = level.wet();
             // Block 0 is the model's dry warm-up, block 1 ramps from 0; from block 2 on it's steady.
             for i in BLOCK * 2..out.len() {
                 let dry = input[i - BLOCK] * SCALE;
                 let want = dry + (wet[i] - dry) * w;
-                assert!((out[i] as f32 - want).abs() <= 2.0, "{level:?} sample {i}: {} vs {want}", out[i]);
+                assert!(
+                    (out[i] as f32 - want).abs() <= 2.0,
+                    "{level:?} sample {i}: {} vs {want}",
+                    out[i]
+                );
             }
         }
     }
@@ -220,11 +232,16 @@ mod tests {
         let mut p = MicProcessor::new(48_000, 1, 48_000, 1, control.clone()).unwrap();
         let mut seed = 3;
         let mut total = 0;
-        for (i, level) in [NoiseSuppression::Off, NoiseSuppression::High, NoiseSuppression::Off, NoiseSuppression::Medium]
-            .iter()
-            .cycle()
-            .take(40)
-            .enumerate()
+        for (i, level) in [
+            NoiseSuppression::Off,
+            NoiseSuppression::High,
+            NoiseSuppression::Off,
+            NoiseSuppression::Medium,
+        ]
+        .iter()
+        .cycle()
+        .take(40)
+        .enumerate()
         {
             control.set_noise_suppression(*level);
             let out = p.process(&noise(480, 0.1, &mut seed));

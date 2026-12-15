@@ -12,9 +12,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::net::client::{
-    AbortHandle, SourceClient, SourceClientError, TitleAckFn,
-};
+use crate::net::client::{AbortHandle, SourceClient, SourceClientError, TitleAckFn};
 
 /// Which child is live: 0 = unset, 1 = primary, 2 = fallback.
 const NONE: usize = 0;
@@ -144,8 +142,12 @@ impl SourceClient for FallbackSourceClient {
 /// refusing the password is the real answer (right server, wrong login) — the
 /// fallback's error then is just noise from speaking the wrong protocol.
 /// Otherwise the fallback's error is the meaningful one. Pure → unit tested.
-pub fn pick_error(primary: SourceClientError, fallback: SourceClientError) -> SourceClientError {
-    let primary_is_auth = matches!(&primary, SourceClientError::Protocol(m) if m.starts_with("auth NAK"));
+pub(crate) fn pick_error(
+    primary: SourceClientError,
+    fallback: SourceClientError,
+) -> SourceClientError {
+    let primary_is_auth =
+        matches!(&primary, SourceClientError::Protocol(m) if m.starts_with("auth NAK"));
     if primary_is_auth {
         primary
     } else {
@@ -177,14 +179,18 @@ mod tests {
     }
 
     fn script(outcomes: Vec<Result<(), SourceClientError>>) -> Box<Script> {
-        Box::new(Script { outcomes: Mutex::new(outcomes) })
+        Box::new(Script {
+            outcomes: Mutex::new(outcomes),
+        })
     }
 
     #[test]
     fn primary_connect_wins_and_sticks() {
         let mut f = FallbackSourceClient::new(
             script(vec![Ok(()), Ok(())]),
-            script(vec![Err(SourceClientError::Protocol("must not be reached".into()))]),
+            script(vec![Err(SourceClientError::Protocol(
+                "must not be reached".into(),
+            ))]),
         );
         assert!(f.connect(64, "n", "g").is_ok());
         // Sticky: second connect goes to the primary alone.
@@ -194,7 +200,10 @@ mod tests {
     #[test]
     fn primary_fails_fallback_connects_and_sticks() {
         let mut f = FallbackSourceClient::new(
-            script(vec![Err(SourceClientError::Protocol("v1 NAK: junk".into())), Ok(())]),
+            script(vec![
+                Err(SourceClientError::Protocol("v1 NAK: junk".into())),
+                Ok(()),
+            ]),
             script(vec![Ok(()), Ok(())]),
         );
         assert!(f.connect(64, "n", "g").is_ok());

@@ -43,7 +43,10 @@ pub fn resolve_teardown_state(current: &StreamState, preserve_terminal: bool) ->
 }
 
 /// Resolve record state on teardown: preserve terminal Error when forced, clear to Idle on stop.
-pub fn resolve_record_teardown_state(current: &RecordState, preserve_terminal: bool) -> RecordState {
+pub fn resolve_record_teardown_state(
+    current: &RecordState,
+    preserve_terminal: bool,
+) -> RecordState {
     if preserve_terminal {
         if let RecordState::Error { reason } = current {
             return RecordState::Error {

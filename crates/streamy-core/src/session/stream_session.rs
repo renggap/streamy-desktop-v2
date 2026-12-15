@@ -6,17 +6,19 @@
 //! (late transport states, a mic error racing a user stop) carry their
 //! generation and are ignored once it is stale.
 
+use parking_lot::Mutex;
+use serde::Serialize;
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use parking_lot::Mutex;
-use serde::Serialize;
 
 use crate::audio::pipeline::{AudioPipeline, LevelFeedFn};
 use crate::audio::sink::{Mp3DirectSink, Mp3EncodeSink, StreamSink};
 use crate::audio::source::AudioSource;
-use crate::core::audio_config_rules::{AudioConfig, AudioConfigRules, BroadcastMode, Codec, DjProtocol};
+use crate::core::audio_config_rules::{
+    AudioConfig, AudioConfigRules, BroadcastMode, Codec, DjProtocol,
+};
 use crate::core::backoff::MAX_ATTEMPTS;
 use crate::core::teardown_state::{resolve_teardown_state, StreamState, TransportState};
 use crate::net::client::{AbortHandle, SourceClient, StationInfo, TitleAck};
@@ -27,14 +29,14 @@ use crate::net::transport::{ReconnectPolicy, StreamTransport};
 use crate::net::uvox::UvoxClient;
 use streamy_lame::Mp3Encoder;
 
-pub const DROP_UI_THROTTLE_MS: u128 = 250;
+const DROP_UI_THROTTLE_MS: u128 = 250;
 /// A wrong host/port should surface quickly instead of walking the whole ladder.
-pub const INITIAL_CONNECT_ATTEMPTS: u32 = 4;
+const INITIAL_CONNECT_ATTEMPTS: u32 = 4;
 /// How long stop waits for an in-flight send/handshake before forcing the socket shut.
 const CLIENT_CLOSE_WAIT_MS: u64 = 300;
 const DEFAULT_GENRE: &str = "Speech";
 
-pub type StreamStateCallback = Arc<dyn Fn(StreamState) + Send + Sync>;
+type StreamStateCallback = Arc<dyn Fn(StreamState) + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct StreamProfile {
@@ -113,7 +115,7 @@ type SharedClient = Arc<Mutex<Box<dyn SourceClient>>>;
 /// Where the session's title-verdict acks go (see [TitleAck]); the Tauri layer
 /// forwards them to the UI so a "Title updated" toast only appears when the
 /// server really took the title.
-pub type TitleAckCallback = Arc<dyn Fn(TitleAck) + Send + Sync>;
+type TitleAckCallback = Arc<dyn Fn(TitleAck) + Send + Sync>;
 
 struct Active {
     pipeline: AudioPipeline,
@@ -142,7 +144,6 @@ pub struct StreamSession {
     live_drop_baseline: AtomicU64,
     last_drop_ui_emit: Mutex<Instant>,
     live_since: Mutex<Option<Instant>>,
-    mic_gain: Mutex<f32>,
     now_playing: Arc<NowPlaying>,
 
     is_recording: AtomicBool,
@@ -166,7 +167,6 @@ impl StreamSession {
             live_drop_baseline: AtomicU64::new(0),
             last_drop_ui_emit: Mutex::new(Instant::now()),
             live_since: Mutex::new(None),
-            mic_gain: Mutex::new(1.0),
             now_playing: Arc::new(NowPlaying::default()),
             is_recording: AtomicBool::new(false),
             recording_path: Mutex::new(None),
@@ -197,13 +197,6 @@ impl StreamSession {
         self.recording_path.lock().clone()
     }
 
-    pub fn set_mic_gain(&self, gain: f32) {
-        *self.mic_gain.lock() = gain;
-        if let Some(ref a) = *self.active.lock() {
-            a.pipeline.set_gain(gain);
-        }
-    }
-
     pub fn stats(&self) -> StreamStats {
         let active = self.active.lock();
         let Some(a) = active.as_ref() else {
@@ -221,14 +214,21 @@ impl StreamSession {
         let baseline = self.live_drop_baseline.load(Ordering::SeqCst);
         StreamStats {
             bytes_sent: a.transport.bytes_sent(),
-            live_secs: self.live_since.lock().map(|t| t.elapsed().as_secs()).unwrap_or(0),
+            live_secs: self
+                .live_since
+                .lock()
+                .map(|t| t.elapsed().as_secs())
+                .unwrap_or(0),
             session_secs: a.started.elapsed().as_secs(),
             dropped_frames: a.transport.dropped_frames().saturating_sub(baseline),
             recording,
             recording_path: if recording { recording_path } else { None },
             recording_bytes,
             recording_secs: if recording {
-                self.recording_since.lock().map(|t| t.elapsed().as_secs()).unwrap_or(0)
+                self.recording_since
+                    .lock()
+                    .map(|t| t.elapsed().as_secs())
+                    .unwrap_or(0)
             } else {
                 0
             },
@@ -251,7 +251,10 @@ impl StreamSession {
         // Only a LAME encoder ships, so the wire format is always MP3. Sending
         // MP3 frames labelled audio/aacp makes DNAS reject or garble the stream.
         if profile.codec != Codec::MP3 {
-            tracing::warn!("profile codec {:?} unsupported by this build; streaming MP3", profile.codec);
+            tracing::warn!(
+                "profile codec {:?} unsupported by this build; streaming MP3",
+                profile.codec
+            );
         }
         let cfg = AudioConfigRules::clamp(AudioConfig {
             codec: Codec::MP3,
@@ -341,8 +344,8 @@ impl StreamSession {
                     } else {
                         uvox.clone_box()
                     };
-                    let ultravox_chain =
-                        Box::new(FallbackSourceClient::new(uvox, uvox_alt)) as Box<dyn SourceClient>;
+                    let ultravox_chain = Box::new(FallbackSourceClient::new(uvox, uvox_alt))
+                        as Box<dyn SourceClient>;
                     if dj_port < 65_535 {
                         let v1 = Box::new(ShoutcastV1Client::new(
                             profile.host.clone(),
@@ -476,7 +479,6 @@ impl StreamSession {
             encoder,
             Some(transport.clone()),
             None,
-            *self.mic_gain.lock(),
             on_mic_error,
             level_feed,
         );
@@ -728,7 +730,10 @@ impl StreamSession {
 
         // The worker closes the client on exit. If it's mid-handshake or stuck in
         // a write, don't wait on its lock: shut the socket to unblock it.
-        match active.client.try_lock_for(Duration::from_millis(CLIENT_CLOSE_WAIT_MS)) {
+        match active
+            .client
+            .try_lock_for(Duration::from_millis(CLIENT_CLOSE_WAIT_MS))
+        {
             Some(mut cl) => cl.close(),
             None => active.abort.abort(),
         }

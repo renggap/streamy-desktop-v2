@@ -1,13 +1,10 @@
 //! Pure DSP helpers for the VU meter (pre-encoder level tap).
 //! Operates on raw 16-bit PCM before reaching the encoder.
 
-use serde::{Deserialize, Serialize};
+const FLOOR_DB: f32 = -90.0;
 
-pub const FLOOR_DB: f32 = -90.0;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct LevelSnapshot {
-    pub samples: Vec<f32>,
     pub rms_db: f32,
     pub peak_db: f32,
 }
@@ -36,7 +33,11 @@ impl LevelTap {
 
     /// Sample peak in dBFS, floored at -90 dBFS.
     pub fn peak_db(pcm: &[i16]) -> f32 {
-        let peak = pcm.iter().map(|&s| (s as i32).unsigned_abs()).max().unwrap_or(0);
+        let peak = pcm
+            .iter()
+            .map(|&s| (s as i32).unsigned_abs())
+            .max()
+            .unwrap_or(0);
         if peak == 0 {
             return FLOOR_DB;
         }
@@ -96,7 +97,33 @@ mod tests {
         let out = LevelTap::decimate(&pcm, 96);
         assert_eq!(out.len(), 96);
         for &s in &out {
-            assert!(s >= -1.0 && s <= 1.0, "sample out of range: {}", s);
+            assert!((-1.0..=1.0).contains(&s), "sample out of range: {}", s);
+        }
+    }
+
+    /// Endpoint pin: decimation spans the whole buffer, so the first and last
+    /// output points must be the first and last input samples (regardless of
+    /// `points`), and `points == len` is the identity. Kills `denom` mutants
+    /// (`points - 1` -> `points + 1` / `points / 1`) that compress the waveform
+    /// without leaving [-1, 1].
+    #[test]
+    fn decimate_endpoints_hit_first_and_last_sample() {
+        let pcm: Vec<i16> = (0..1000)
+            .map(|i| (i * 37 % 60_000 - 30_000) as i16)
+            .collect();
+        for points in [2usize, 3, 96, 500, 1000] {
+            let out = LevelTap::decimate(&pcm, points);
+            assert_eq!(out[0], pcm[0] as f32 / 32768.0, "first, points={points}");
+            assert_eq!(
+                out[points - 1],
+                *pcm.last().unwrap() as f32 / 32768.0,
+                "last, points={points}"
+            );
+        }
+        // points == len -> identity.
+        let out = LevelTap::decimate(&pcm, pcm.len());
+        for (o, s) in out.iter().zip(&pcm) {
+            assert_eq!(*o, *s as f32 / 32768.0);
         }
     }
 }

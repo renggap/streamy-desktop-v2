@@ -20,15 +20,16 @@ pub const PLAYER_RATE: u32 = 48_000;
 pub const PLAYER_CHANNELS: usize = 2;
 
 /// Extensions offered in the file picker; all decode with the bundled codecs.
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "ogg", "oga", "m4a", "aac", "mp4"];
+pub const SUPPORTED_EXTENSIONS: &[&str] =
+    &["mp3", "wav", "flac", "ogg", "oga", "m4a", "aac", "mp4"];
 
 /// Corrupt packets are skipped; this many in a row means the file is unusable.
 const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 64;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TrackMeta {
-    pub title: String,
-    pub duration_secs: Option<f64>,
+pub(crate) struct TrackMeta {
+    pub(crate) title: String,
+    pub(crate) duration_secs: Option<f64>,
 }
 
 struct Opened {
@@ -52,7 +53,10 @@ fn tags_title(rev: &MetadataRevision) -> Option<String> {
             .map(|t| t.value.to_string().trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    match (find(StandardTagKey::Artist), find(StandardTagKey::TrackTitle)) {
+    match (
+        find(StandardTagKey::Artist),
+        find(StandardTagKey::TrackTitle),
+    ) {
         (Some(a), Some(t)) => Some(format!("{a} – {t}")),
         (None, Some(t)) => Some(t),
         _ => None,
@@ -67,7 +71,12 @@ fn open(path: &Path) -> Result<Opened, String> {
         hint.with_extension(ext);
     }
     let mut probed = symphonia::default::get_probe()
-        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
         .map_err(|e| format!("Unsupported or damaged audio file: {e}"))?;
 
     let track = probed
@@ -89,7 +98,11 @@ fn open(path: &Path) -> Result<Opened, String> {
     };
 
     // ID3v2 and friends come before the container; Vorbis/MP4 tags inside it.
-    let mut title = probed.metadata.get().as_ref().and_then(|m| m.current().and_then(tags_title));
+    let mut title = probed
+        .metadata
+        .get()
+        .as_ref()
+        .and_then(|m| m.current().and_then(tags_title));
     if title.is_none() {
         title = probed.format.metadata().current().and_then(tags_title);
     }
@@ -110,7 +123,7 @@ fn open(path: &Path) -> Result<Opened, String> {
 }
 
 /// Read title and duration without decoding audio.
-pub fn probe_file(path: &Path) -> Result<TrackMeta, String> {
+pub(crate) fn probe_file(path: &Path) -> Result<TrackMeta, String> {
     let o = open(path)?;
     Ok(TrackMeta {
         title: o.title,
@@ -188,7 +201,9 @@ impl FileDecoder {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
-                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return false,
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return false
+                }
                 Err(e) => {
                     tracing::warn!("playlist: read error, ending track: {e}");
                     return false;
@@ -203,13 +218,20 @@ impl FileDecoder {
                     let channels = spec.channels.count().max(1);
                     let buf = match &mut self.sample_buf {
                         Some(b) if b.capacity() >= audio.capacity() => b,
-                        slot => slot.insert(SampleBuffer::<f32>::new(audio.capacity() as u64, spec)),
+                        slot => {
+                            slot.insert(SampleBuffer::<f32>::new(audio.capacity() as u64, spec))
+                        }
                     };
                     buf.copy_interleaved_ref(audio);
 
                     let reuse = matches!(&self.converter, Some((_, r, c)) if *r == spec.rate && *c == channels);
                     if !reuse {
-                        match CaptureConverter::new(spec.rate, channels, PLAYER_RATE, PLAYER_CHANNELS) {
+                        match CaptureConverter::new(
+                            spec.rate,
+                            channels,
+                            PLAYER_RATE,
+                            PLAYER_CHANNELS,
+                        ) {
                             Ok(c) => self.converter = Some((c, spec.rate, channels)),
                             Err(e) => {
                                 tracing::warn!("playlist: {e}");
@@ -282,13 +304,15 @@ pub(crate) mod tests {
         f.write_all(&1u16.to_le_bytes()).unwrap();
         f.write_all(&channels.to_le_bytes()).unwrap();
         f.write_all(&rate.to_le_bytes()).unwrap();
-        f.write_all(&(rate * channels as u32 * 2).to_le_bytes()).unwrap();
+        f.write_all(&(rate * channels as u32 * 2).to_le_bytes())
+            .unwrap();
         f.write_all(&(channels * 2).to_le_bytes()).unwrap();
         f.write_all(&16u16.to_le_bytes()).unwrap();
         f.write_all(b"data").unwrap();
         f.write_all(&data_len.to_le_bytes()).unwrap();
         for i in 0..frames {
-            let s = ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 12_000.0) as i16;
+            let s =
+                ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 12_000.0) as i16;
             for _ in 0..channels {
                 f.write_all(&s.to_le_bytes()).unwrap();
             }
@@ -322,7 +346,10 @@ pub(crate) mod tests {
             }
         }
         // 1 s at 48 kHz, plus at most the flushed resampler padding.
-        assert!((47_000..=48_000 + 2 * CaptureConverter::CHUNK_FRAMES * 2).contains(&total), "{total}");
+        assert!(
+            (47_000..=48_000 + 2 * CaptureConverter::CHUNK_FRAMES * 2).contains(&total),
+            "{total}"
+        );
         assert!((dec.position_secs() - total as f64 / 48_000.0).abs() < 1e-9);
     }
 
@@ -333,10 +360,17 @@ pub(crate) mod tests {
         write_wav(&p, 48_000, 2, 3.0);
         let mut dec = FileDecoder::open(&p).unwrap();
         dec.seek(2.0).unwrap();
-        assert!((dec.position_secs() - 2.0).abs() < 0.05, "{}", dec.position_secs());
+        assert!(
+            (dec.position_secs() - 2.0).abs() < 0.05,
+            "{}",
+            dec.position_secs()
+        );
         let mut buf = vec![0.0f32; 48_000 * PLAYER_CHANNELS];
         let n = dec.read(&mut buf);
-        assert!(n > 40_000 && n < 49_000, "read {n} frames after seeking to 2 s of 3 s");
+        assert!(
+            n > 40_000 && n < 49_000,
+            "read {n} frames after seeking to 2 s of 3 s"
+        );
     }
 
     #[test]

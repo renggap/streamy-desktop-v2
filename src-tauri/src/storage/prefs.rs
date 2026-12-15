@@ -1,9 +1,9 @@
 //! User preferences stored as JSON with atomic write.
 
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
 use streamy_core::audio::denoise::NoiseSuppression;
 use streamy_core::audio::player::PlayMode;
 use streamy_core::core::audio_config_rules::AudioConfigRules;
@@ -13,21 +13,17 @@ pub const MAX_GAIN: f32 = 4.0;
 pub const MAX_SAVED_TITLES: usize = 10;
 
 /// One saved now-playing title. Pinned entries are never evicted by newer ones.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SavedTitle {
     pub text: String,
     pub pinned: bool,
 }
 
-impl Default for SavedTitle {
-    fn default() -> Self {
-        Self { text: String::new(), pinned: false }
-    }
-}
-
 /// Accepts the pre-2.5 plain-string form so old settings files keep loading.
-fn deserialize_saved_titles<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedTitle>, D::Error> {
+fn deserialize_saved_titles<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<SavedTitle>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Item {
@@ -38,7 +34,10 @@ fn deserialize_saved_titles<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Ve
         .into_iter()
         .map(|i| match i {
             Item::Full(t) => t,
-            Item::Legacy(text) => SavedTitle { text, pinned: false },
+            Item::Legacy(text) => SavedTitle {
+                text,
+                pinned: false,
+            },
         })
         .collect())
 }
@@ -124,7 +123,9 @@ impl AppSettings {
             self.player_volume = 1.0;
         }
         self.player_volume = self.player_volume.clamp(0.0, 1.0);
-        self.record_bitrate_kbps = AudioConfigRules::record_config(self.record_bitrate_kbps, self.record_mono).bitrate_kbps;
+        self.record_bitrate_kbps =
+            AudioConfigRules::record_config(self.record_bitrate_kbps, self.record_mono)
+                .bitrate_kbps;
         self.saved_titles = Self::tidy_titles(self.saved_titles);
         self
     }
@@ -261,7 +262,8 @@ mod tests {
 
     #[test]
     fn legacy_auto_advance_and_repeat_keys_are_ignored() {
-        let s: AppSettings = serde_json::from_str(r#"{"auto_advance":true,"repeat":true}"#).unwrap();
+        let s: AppSettings =
+            serde_json::from_str(r#"{"auto_advance":true,"repeat":true}"#).unwrap();
         assert_eq!(s.play_mode, PlayMode::PlayOnce);
         let s: AppSettings = serde_json::from_str(r#"{"play_mode":"repeat_one"}"#).unwrap();
         assert_eq!(s.play_mode, PlayMode::RepeatOne);
@@ -283,18 +285,39 @@ mod tests {
 
     #[test]
     fn sanitize_tidy_saved_titles() {
-        let titles: Vec<SavedTitle> = (0..15).map(|i| SavedTitle { text: format!("t{i}"), pinned: false }).collect();
-        let s = AppSettings { saved_titles: titles, ..Default::default() }.sanitized();
+        let titles: Vec<SavedTitle> = (0..15)
+            .map(|i| SavedTitle {
+                text: format!("t{i}"),
+                pinned: false,
+            })
+            .collect();
+        let s = AppSettings {
+            saved_titles: titles,
+            ..Default::default()
+        }
+        .sanitized();
         assert_eq!(s.saved_titles.len(), MAX_SAVED_TITLES);
         assert_eq!(s.saved_titles[0].text, "t0");
         assert_eq!(s.saved_titles[9].text, "t9");
 
         let s = AppSettings {
             saved_titles: vec![
-                SavedTitle { text: "  ".into(), pinned: false },
-                SavedTitle { text: "a".into(), pinned: true },
-                SavedTitle { text: "a".into(), pinned: false },
-                SavedTitle { text: " b ".into(), pinned: false },
+                SavedTitle {
+                    text: "  ".into(),
+                    pinned: false,
+                },
+                SavedTitle {
+                    text: "a".into(),
+                    pinned: true,
+                },
+                SavedTitle {
+                    text: "a".into(),
+                    pinned: false,
+                },
+                SavedTitle {
+                    text: " b ".into(),
+                    pinned: false,
+                },
             ],
             ..Default::default()
         }
@@ -302,26 +325,44 @@ mod tests {
         assert_eq!(
             s.saved_titles,
             vec![
-                SavedTitle { text: "a".into(), pinned: true },
-                SavedTitle { text: "b".into(), pinned: false },
+                SavedTitle {
+                    text: "a".into(),
+                    pinned: true
+                },
+                SavedTitle {
+                    text: "b".into(),
+                    pinned: false
+                },
             ]
         );
     }
 
     fn title(text: &str, pinned: bool) -> SavedTitle {
-        SavedTitle { text: text.into(), pinned }
+        SavedTitle {
+            text: text.into(),
+            pinned,
+        }
     }
 
     #[test]
     fn pinned_titles_survive_a_full_list() {
         // 10 saved, two pinned. Sending 3 new ones evicts only unpinned (oldest first).
-        let mut titles: Vec<SavedTitle> = (0..10).map(|i| title(&format!("t{i}"), i == 3 || i == 7)).collect();
+        let mut titles: Vec<SavedTitle> = (0..10)
+            .map(|i| title(&format!("t{i}"), i == 3 || i == 7))
+            .collect();
         titles.insert(0, title("new1", false));
         titles.insert(0, title("new2", false));
         titles.insert(0, title("new3", false));
-        let s = AppSettings { saved_titles: titles, ..Default::default() }.sanitized();
+        let s = AppSettings {
+            saved_titles: titles,
+            ..Default::default()
+        }
+        .sanitized();
         let texts: Vec<&str> = s.saved_titles.iter().map(|t| t.text.as_str()).collect();
-        assert_eq!(texts, ["t3", "t7", "new3", "new2", "new1", "t0", "t1", "t2", "t4", "t5"]);
+        assert_eq!(
+            texts,
+            ["t3", "t7", "new3", "new2", "new1", "t0", "t1", "t2", "t4", "t5"]
+        );
     }
 
     #[test]
@@ -329,7 +370,11 @@ mod tests {
         let titles: Vec<SavedTitle> = (0..10).map(|i| title(&format!("t{i}"), true)).collect();
         let mut with_new = titles.clone();
         with_new.insert(0, title("new", false));
-        let s = AppSettings { saved_titles: with_new, ..Default::default() }.sanitized();
+        let s = AppSettings {
+            saved_titles: with_new,
+            ..Default::default()
+        }
+        .sanitized();
         assert_eq!(s.saved_titles, titles);
     }
 
@@ -337,7 +382,104 @@ mod tests {
     fn legacy_string_titles_load_unpinned() {
         let s: AppSettings = serde_json::from_str(r#"{"saved_titles":["a","b"]}"#).unwrap();
         assert_eq!(s.saved_titles, vec![title("a", false), title("b", false)]);
-        let s: AppSettings = serde_json::from_str(r#"{"saved_titles":[{"text":"a"},{"text":"b","pinned":true}]}"#).unwrap();
+        let s: AppSettings =
+            serde_json::from_str(r#"{"saved_titles":[{"text":"a"},{"text":"b","pinned":true}]}"#)
+                .unwrap();
         assert_eq!(s.saved_titles, vec![title("a", false), title("b", true)]);
+    }
+
+    // ---- invariant hunt (13): save() is write-temp + rename; a reader on
+    // another thread never sees a partial file (every read parses or defaults,
+    // never a truncated JSON doc mid-write). Also: temp file never survives as
+    // garbage, and a crash between write and rename leaves the old file intact.
+    #[test]
+    fn invariant_prefs_atomic_save_never_exposes_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let storage = SettingsStorage::new(&path);
+
+        // Seed a valid file.
+        let mut s = AppSettings::default();
+        s.mic_gain = 1.5;
+        storage.save(&s).unwrap();
+
+        // Concurrent reader loop while a writer hammers saves: every load()
+        // must return a parseable (defaulted or full) settings object; a
+        // truncated write would either parse-fail (fine, defaults) or panic.
+        let storage2 = SettingsStorage::new(&path);
+        let writer = std::thread::spawn(move || {
+            for i in 0..200 {
+                let mut s = AppSettings::default();
+                s.mic_gain = 1.0 + (i % 10) as f32 / 10.0;
+                s.saved_titles = vec![SavedTitle {
+                    text: format!("t{i}"),
+                    pinned: i % 2 == 0,
+                }];
+                storage2.save(&s).unwrap();
+            }
+        });
+        for _ in 0..200 {
+            let loaded = storage.load();
+            // Must be total: finite gain within the clamp range, never garbage.
+            assert!(loaded.mic_gain.is_finite());
+            assert!((MIN_GAIN..=MAX_GAIN).contains(&loaded.mic_gain));
+        }
+        writer.join().unwrap();
+
+        // No temp residue: rename always consumed it.
+        assert!(
+            !path.with_extension("tmp").exists(),
+            "orphan .tmp file left behind"
+        );
+        // Final state round-trips.
+        let final_s = storage.load();
+        assert_eq!(final_s.saved_titles.len(), 1);
+    }
+
+    /// (13) A mid-write crash (simulate: truncate the temp file, keep the
+    /// target) must leave the original file loadable.
+    #[test]
+    fn invariant_prefs_crash_between_write_and_rename_keeps_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let storage = SettingsStorage::new(&path);
+        let mut s = AppSettings::default();
+        s.language = "id".into();
+        storage.save(&s).unwrap();
+
+        // Simulate a crashed writer: a half-written tmp file next to the good one.
+        std::fs::write(path.with_extension("tmp"), "{\"mic_gain\":1").unwrap();
+        let loaded = storage.load();
+        assert_eq!(loaded.language, "id", "old file must remain intact");
+        assert_eq!(loaded.mic_gain, 1.0);
+        // Next save overwrites the stale tmp and still succeeds.
+        storage.save(&AppSettings::default()).unwrap();
+        assert_eq!(storage.load(), AppSettings::default());
+    }
+
+    /// (13) load() on garbage/corrupt/partial JSON yields defaults, never a
+    /// panic, and never wipes a subsequent good save.
+    #[test]
+    fn invariant_prefs_load_garbage_is_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let storage = SettingsStorage::new(&path);
+        for content in [
+            "",
+            "{",
+            "{\"mic_gain\":",
+            "\u{FFFD}\u{FFFD}",
+            "[]",
+            "null",
+            "42",
+            "{}",
+        ] {
+            std::fs::write(&path, content).unwrap();
+            let s = storage.load();
+            assert!(s.mic_gain.is_finite());
+        }
+        // And recovery works.
+        storage.save(&AppSettings::default()).unwrap();
+        assert_eq!(storage.load(), AppSettings::default());
     }
 }

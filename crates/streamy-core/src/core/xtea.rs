@@ -12,7 +12,7 @@ pub fn encipher(data: &[u8], key: &[u8]) -> String {
         return String::new();
     }
     let k = pad_key(key);
-    let pad_len = if data.len() % 8 == 0 {
+    let pad_len = if data.len().is_multiple_of(8) {
         0
     } else {
         8 - (data.len() % 8)
@@ -67,14 +67,8 @@ mod tests {
 
     #[test]
     fn encipher_matches_reference_vectors() {
-        assert_eq!(
-            encipher(b"test", b"foobar"),
-            "0797c1d44e31a1f3"
-        );
-        assert_eq!(
-            encipher(b"6naZQ3gy", b"foobar"),
-            "dcd4cb55b273478d"
-        );
+        assert_eq!(encipher(b"test", b"foobar"), "0797c1d44e31a1f3");
+        assert_eq!(encipher(b"6naZQ3gy", b"foobar"), "dcd4cb55b273478d");
     }
 
     #[test]
@@ -84,18 +78,9 @@ mod tests {
 
     #[test]
     fn encipher_pads_short_keys_to_16_bytes() {
-        assert_eq!(
-            encipher(b"test", b"ab"),
-            "1b12ddeaacf76b53"
-        );
-        assert_eq!(
-            encipher(b"test", b"abcdefghijklmno"),
-            "cc86e8c176b00346"
-        );
-        assert_eq!(
-            encipher(b"test", b"0123456789abcdef"),
-            "6c302719dd265d3f"
-        );
+        assert_eq!(encipher(b"test", b"ab"), "1b12ddeaacf76b53");
+        assert_eq!(encipher(b"test", b"abcdefghijklmno"), "cc86e8c176b00346");
+        assert_eq!(encipher(b"test", b"0123456789abcdef"), "6c302719dd265d3f");
     }
 
     #[test]

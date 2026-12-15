@@ -1,6 +1,8 @@
 //! Audio sample format, channel layout, and sample-rate conversion (rubato).
 
-use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};
+use rubato::{
+    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
 
 /// Streaming capture converter: interleaved f32 at the device's rate/channel
 /// layout -> interleaved i16 at the encoder's rate/channel layout.
@@ -18,7 +20,12 @@ pub struct CaptureConverter {
 impl CaptureConverter {
     pub const CHUNK_FRAMES: usize = 480;
 
-    pub fn new(in_rate: u32, in_channels: usize, out_rate: u32, out_channels: usize) -> Result<Self, String> {
+    pub fn new(
+        in_rate: u32,
+        in_channels: usize,
+        out_rate: u32,
+        out_channels: usize,
+    ) -> Result<Self, String> {
         if in_channels == 0 || out_channels == 0 || in_rate == 0 || out_rate == 0 {
             return Err(format!(
                 "invalid audio format: {in_rate} Hz / {in_channels} ch -> {out_rate} Hz / {out_channels} ch"
@@ -125,47 +132,9 @@ fn f32_sample_to_i16(s: f32) -> i16 {
     (s * mult).clamp(-32768.0, 32767.0) as i16
 }
 
-/// Convert f32 PCM to i16 PCM in-place or returning a new buffer.
-pub fn f32_to_i16(input: &[f32]) -> Vec<i16> {
-    input
-        .iter()
-        .map(|&s| f32_sample_to_i16(s))
-        .collect()
-}
-
-/// Convert mono i16 PCM to stereo i16 PCM by duplicating channels.
-pub fn mono_to_stereo_i16(mono: &[i16]) -> Vec<i16> {
-    let mut out = Vec::with_capacity(mono.len() * 2);
-    for &s in mono {
-        out.push(s);
-        out.push(s);
-    }
-    out
-}
-
-/// Convert stereo i16 PCM to mono i16 PCM by averaging L + R.
-pub fn stereo_to_mono_i16(stereo: &[i16]) -> Vec<i16> {
-    let mut out = Vec::with_capacity(stereo.len() / 2);
-    for chunk in stereo.chunks_exact(2) {
-        let avg = ((chunk[0] as i32 + chunk[1] as i32) / 2) as i16;
-        out.push(avg);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_format_conversions() {
-        let f = vec![-1.0, 0.0, 0.5, 1.0];
-        let i = f32_to_i16(&f);
-        assert_eq!(i[0], -32768);
-        assert_eq!(i[1], 0);
-        assert_eq!(i[2], 16383);
-        assert_eq!(i[3], 32767);
-    }
 
     #[test]
     fn converter_resamples_odd_sized_callbacks_at_the_right_ratio() {
@@ -184,7 +153,10 @@ mod tests {
         let expected = fed as f64 * 44_100.0 / 48_000.0;
         // Everything but the buffered tail (< 2 chunks) must come out.
         assert!(produced as f64 > expected - 2.0 * CaptureConverter::CHUNK_FRAMES as f64);
-        assert!((produced as f64) < expected + 64.0, "produced {produced}, expected ~{expected}");
+        assert!(
+            (produced as f64) < expected + 64.0,
+            "produced {produced}, expected ~{expected}"
+        );
     }
 
     #[test]
@@ -198,15 +170,5 @@ mod tests {
         // 4-channel interface downmixed to stereo keeps the first pair.
         let mut quad = CaptureConverter::new(44_100, 4, 44_100, 2).unwrap();
         assert_eq!(quad.process(&[1.0, -1.0, 0.0, 0.0]), vec![32767, -32768]);
-    }
-
-    #[test]
-    fn test_channel_conversions() {
-        let mono = vec![100, 200, 300];
-        let stereo = mono_to_stereo_i16(&mono);
-        assert_eq!(stereo, vec![100, 100, 200, 200, 300, 300]);
-
-        let back_to_mono = stereo_to_mono_i16(&stereo);
-        assert_eq!(back_to_mono, mono);
     }
 }

@@ -13,7 +13,9 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 
-use crate::core::wire_safety::{header_value, parse_http_status, strip_control_chars, truncate, MAX_HEADER_VALUE, MAX_TITLE};
+use crate::core::wire_safety::{
+    header_value, parse_http_status, strip_control_chars, truncate, MAX_HEADER_VALUE, MAX_TITLE,
+};
 use crate::net::client::{
     admin_get, connect_any, resolve, AbortHandle, SourceClient, SourceClientError, StationInfo,
     TitleAck, TitleAckFn, HANDSHAKE_TIMEOUT_MS, SEND_TIMEOUT_MS,
@@ -107,12 +109,20 @@ impl IcecastSourceClient {
                 crate::net::shoutcast_v1::url_encode(&mount),
                 crate::net::shoutcast_v1::url_encode(&title)
             );
-            let reply = admin_get(&host, port, &path, &[("Authorization", &format!("Basic {auth}"))]);
+            let reply = admin_get(
+                &host,
+                port,
+                &path,
+                &[("Authorization", &format!("Basic {auth}"))],
+            );
             if !reply.ok() {
                 tracing::warn!("icecast metadata update rejected (HTTP {})", reply.code);
             }
             if let Some(ack) = ack.as_ref() {
-                ack(TitleAck { title, ok: reply.ok() });
+                ack(TitleAck {
+                    title,
+                    ok: reply.ok(),
+                });
             }
         });
     }
@@ -290,7 +300,12 @@ mod tests {
     #[test]
     fn blank_user_defaults_to_source() {
         let c = IcecastSourceClient::new(
-            "h".into(), 1, "/m".into(), "  ".into(), "p".into(), "audio/mpeg".into(),
+            "h".into(),
+            1,
+            "/m".into(),
+            "  ".into(),
+            "p".into(),
+            "audio/mpeg".into(),
         );
         assert_eq!(c.user, "source");
     }
@@ -298,7 +313,12 @@ mod tests {
     #[test]
     fn update_now_playing_long_emoji_title_does_not_panic() {
         let mut c = IcecastSourceClient::new(
-            "h".into(), 1, "/m".into(), "".into(), "p".into(), "audio/mpeg".into(),
+            "h".into(),
+            1,
+            "/m".into(),
+            "".into(),
+            "p".into(),
+            "audio/mpeg".into(),
         );
         // The truncation path is the part pinned against a byte-slice panic.
         let title: String = "\u{1F3A4}".repeat(400);
