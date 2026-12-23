@@ -281,7 +281,10 @@ impl StreamSession {
                     StreamState::Reconnecting { attempt }
                 }
             }
-            Some(TransportState::Backpressure { .. }) => self.state(),
+            // Backpressure only fires on a live socket (the old single-transport
+            // path kept Live and just updated the drop count); reading the
+            // aggregate here would make the aggregate depend on itself.
+            Some(TransportState::Backpressure { .. }) => StreamState::Live { dropped_frames: 0 },
             Some(TransportState::Failed { reason }) => StreamState::Error { reason },
         }
     }

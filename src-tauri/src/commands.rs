@@ -444,18 +444,22 @@ impl AppState {
             return Err("no_profile".into());
         }
 
-        let stream_profiles: Vec<StreamProfile> = {
+        // Read the rows under the DB lock; resolve passwords (Credential
+        // Manager, a blocking syscall) outside it.
+        let records: Vec<ProfileRecord> = {
             let db = self.db.lock();
             ids.iter()
                 .map(|&id| {
-                    let rec = db
-                        .get(id)
+                    db.get(id)
                         .map_err(|e| format!("Database error: {e}"))?
-                        .ok_or_else(|| "profile_missing".to_string())?;
-                    self.stream_profile(rec, settings.auto_reconnect)
+                        .ok_or_else(|| "profile_missing".to_string())
                 })
                 .collect::<Result<_, _>>()?
         };
+        let stream_profiles: Vec<StreamProfile> = records
+            .into_iter()
+            .map(|rec| self.stream_profile(rec, settings.auto_reconnect))
+            .collect::<Result<_, _>>()?;
 
         // The meter now follows the broadcast pipeline. The first server sets
         // the audio format; every other server must match (StreamSession enforces it).
