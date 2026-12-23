@@ -8,7 +8,7 @@
 //! own `atten_lim` (how far it may pull noise down, in dB); changes ramp over
 //! 20 ms in the library so they don't click.
 
-use dfn3_rs::{Denoiser, ALGORITHM_DELAY, FRAME_SIZE, SAMPLE_RATE};
+use dfn3_rs::{Denoiser, FRAME_SIZE, SAMPLE_RATE};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
@@ -135,6 +135,7 @@ impl MicProcessor {
 mod tests {
     use super::*;
     use crate::audio::switch::InputKind;
+    use dfn3_rs::ALGORITHM_DELAY;
 
     /// Deterministic white noise in [-amp, amp].
     fn noise(n: usize, amp: f32, seed: &mut u32) -> Vec<f32> {
@@ -174,7 +175,11 @@ mod tests {
         assert!(out[..ALGORITHM_DELAY].iter().all(|&s| s == 0));
         for (o, x) in out[ALGORITHM_DELAY..].iter().zip(&input) {
             // f32_sample_to_i16 truncates with a 32767 scale, so allow 2 LSB.
-            assert!((*o as f32 - x * 32_768.0).abs() <= 2.0, "{o} vs {}", x * 32_768.0);
+            assert!(
+                (*o as f32 - x * 32_768.0).abs() <= 2.0,
+                "{o} vs {}",
+                x * 32_768.0
+            );
         }
     }
 
@@ -182,7 +187,10 @@ mod tests {
     fn delayed(input: &[f32]) -> Vec<i16> {
         (0..input.len())
             .map(|i| {
-                let s = i.checked_sub(ALGORITHM_DELAY).map(|j| input[j]).unwrap_or(0.0);
+                let s = i
+                    .checked_sub(ALGORITHM_DELAY)
+                    .map(|j| input[j])
+                    .unwrap_or(0.0);
                 (s * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
             })
             .collect()
@@ -194,14 +202,21 @@ mod tests {
         let dry = delayed(&input);
         let energy = |xs: &[i16]| xs.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
         let dry_e = energy(&dry[ALGORITHM_DELAY + BLOCK * 4..]);
-        for level in [NoiseSuppression::Low, NoiseSuppression::Medium, NoiseSuppression::High] {
+        for level in [
+            NoiseSuppression::Low,
+            NoiseSuppression::Medium,
+            NoiseSuppression::High,
+        ] {
             let out = run(level, &input);
             // Same length and still aligned: the first 30 ms are silence, nothing shifts.
             assert_eq!(out.len(), input.len());
             assert!(out[..ALGORITHM_DELAY].iter().all(|&s| s == 0), "{level:?}");
             // White noise has no speech to keep; the model must reduce it.
             let wet_e = energy(&out[ALGORITHM_DELAY + BLOCK * 4..]);
-            assert!(wet_e < dry_e * 0.9, "{level:?}: noise energy {wet_e} vs dry {dry_e}");
+            assert!(
+                wet_e < dry_e * 0.9,
+                "{level:?}: noise energy {wet_e} vs dry {dry_e}"
+            );
         }
     }
 

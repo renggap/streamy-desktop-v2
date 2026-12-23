@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -148,7 +148,11 @@ async fn two_servers_receive_the_same_audio_and_survive_one_dying() {
 
     let audio = Box::new(SineAudioSource::new(44_100, true, 1024));
     session
-        .start(vec![profile(1, a.port, 128), profile(2, b.port, 128)], audio, None)
+        .start(
+            vec![profile(1, a.port, 128), profile(2, b.port, 128)],
+            audio,
+            None,
+        )
         .expect("start");
 
     // Both servers go live and both keep receiving audio. (The aggregate goes
@@ -182,19 +186,22 @@ async fn two_servers_receive_the_same_audio_and_survive_one_dying() {
 
     let stats = session.stats();
     assert_eq!(stats.servers.len(), 2);
-    assert!(stats.servers.iter().all(|s| matches!(s.state, StreamState::Live { .. })));
+    assert!(stats
+        .servers
+        .iter()
+        .all(|s| matches!(s.state, StreamState::Live { .. })));
     assert!(stats.servers.iter().all(|s| s.bytes_sent > 0));
-    assert_eq!(stats.bytes_sent, stats.servers.iter().map(|s| s.bytes_sent).sum::<u64>());
+    assert_eq!(
+        stats.bytes_sent,
+        stats.servers.iter().map(|s| s.bytes_sent).sum::<u64>()
+    );
 
     // Kill server A: its destination fails, B stays live, the broadcast stays up.
     a.running.store(false, Ordering::SeqCst);
     drop(TcpStream::connect(("127.0.0.1", a.port))); // nudge the listener out of accept
     assert!(
         wait_for(
-            || matches!(
-                session.stats().servers[0].state,
-                StreamState::Error { .. }
-            ),
+            || matches!(session.stats().servers[0].state, StreamState::Error { .. }),
             8
         )
         .await,
@@ -207,7 +214,10 @@ async fn two_servers_receive_the_same_audio_and_survive_one_dying() {
     );
     assert!(session.is_active());
     let b1 = b.audio_bytes.load(Ordering::SeqCst);
-    assert!(wait_for(|| b.audio_bytes.load(Ordering::SeqCst) > b1, 3).await, "B stopped receiving");
+    assert!(
+        wait_for(|| b.audio_bytes.load(Ordering::SeqCst) > b1, 3).await,
+        "B stopped receiving"
+    );
 
     session.stop_and_shutdown(false);
     assert!(!session.is_active());
@@ -221,7 +231,11 @@ async fn mismatched_audio_config_is_refused_before_any_connect() {
     let session = StreamSession::new(Arc::new(|_| {}));
     let audio = Box::new(SineAudioSource::new(44_100, true, 1024));
     let err = session
-        .start(vec![profile(1, a.port, 128), profile(2, b.port, 64)], audio, None)
+        .start(
+            vec![profile(1, a.port, 128), profile(2, b.port, 64)],
+            audio,
+            None,
+        )
         .expect_err("mixed bitrates must be refused");
     assert!(err.starts_with("audio_config_mismatch"), "{err}");
     assert!(!session.is_active());

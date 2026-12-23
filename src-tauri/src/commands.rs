@@ -396,8 +396,9 @@ impl AppState {
         let mode = BroadcastMode::parse(&profile.mode);
         let dj_protocol = DjProtocol::parse(&profile.dj_protocol);
         let password = resolve_secret(Some(&profile.password), || secrets::get_password(id));
-        let dj_password =
-            resolve_secret(profile.dj_password.as_deref(), || secrets::get_dj_password(id));
+        let dj_password = resolve_secret(profile.dj_password.as_deref(), || {
+            secrets::get_dj_password(id)
+        });
 
         let needs_password = match mode {
             BroadcastMode::SOURCE => password.is_none(),
@@ -482,10 +483,7 @@ impl AppState {
         }
 
         if settings.selected_profile_ids != ids {
-            let _ = self
-                .prefs
-                .lock()
-                .update(|s| s.selected_profile_ids = ids);
+            let _ = self.prefs.lock().update(|s| s.selected_profile_ids = ids);
         }
 
         // Standalone recorder already running: don't record twice.

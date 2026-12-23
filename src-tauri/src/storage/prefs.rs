@@ -21,9 +21,7 @@ pub struct SavedTitle {
 }
 
 /// `selected_profile_ids` was a single number before multi-server broadcast.
-fn deserialize_profile_ids<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<i64>, D::Error> {
+fn deserialize_profile_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<i64>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Item {
@@ -68,7 +66,10 @@ pub struct AppSettings {
     /// Servers that go live together, in selection order. The first one sets
     /// the audio format every server must match (see StreamSession::start).
     /// Accepts the pre-2.6 single `selected_profile_id` number on load.
-    #[serde(alias = "selected_profile_id", deserialize_with = "deserialize_profile_ids")]
+    #[serde(
+        alias = "selected_profile_id",
+        deserialize_with = "deserialize_profile_ids"
+    )]
     pub selected_profile_ids: Vec<i64>,
     pub mic_gain: f32,
     pub input_device_name: Option<String>,
@@ -274,7 +275,11 @@ mod tests {
     #[test]
     fn pre_2_6_single_selected_profile_migrates_to_list() {
         let tmp = NamedTempFile::new().unwrap();
-        std::fs::write(tmp.path(), br#"{"selected_profile_id": 42, "mic_gain": 1.0}"#).unwrap();
+        std::fs::write(
+            tmp.path(),
+            br#"{"selected_profile_id": 42, "mic_gain": 1.0}"#,
+        )
+        .unwrap();
         let loaded = SettingsStorage::new(&tmp.path().to_path_buf()).load();
         assert_eq!(loaded.selected_profile_ids, vec![42]);
     }
