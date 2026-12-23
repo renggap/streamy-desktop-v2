@@ -576,7 +576,7 @@ fn session_dj_ultravox_builds_v1_first_chain_and_reports_verdict() {
 
     session
         .start(
-            profile,
+            vec![profile],
             Box::new(SineAudioSource::new(44_100, true, 1024)),
             None,
         )
@@ -728,7 +728,7 @@ fn session_announces_are_silent_user_pushes_toast() {
 
     session
         .start(
-            profile,
+            vec![profile],
             Box::new(SineAudioSource::new(44_100, true, 1024)),
             None,
         )
@@ -1082,7 +1082,7 @@ fn session_teardown_mid_title_push_cleans_up_without_false_toast() {
 
     session
         .start(
-            profile,
+            vec![profile],
             Box::new(SineAudioSource::new(44_100, true, 1024)),
             None,
         )
@@ -1606,7 +1606,7 @@ fn session_uvox_title_replays_after_server_drop() {
 
     session
         .start(
-            profile,
+            vec![profile],
             Box::new(SineAudioSource::new(44_100, true, 1024)),
             None,
         )

@@ -170,7 +170,7 @@ async fn test_automated_kill_server_backoff_restart_resume() {
     };
 
     let audio = Box::new(SineAudioSource::new(44_100, true, 1024));
-    session.start(profile, audio, None).unwrap();
+    session.start(vec![profile], audio, None).unwrap();
 
     // 1) Wait for Live state
     let start = std::time::Instant::now();
@@ -242,7 +242,7 @@ async fn test_twenty_rapid_start_stop_cycles_no_leaks() {
         };
 
         let audio = Box::new(SineAudioSource::new(44_100, true, 1024));
-        let _ = session.start(profile, audio, None);
+        let _ = session.start(vec![profile], audio, None);
         tokio::time::sleep(Duration::from_millis(15)).await;
         session.stop_and_shutdown(false);
         assert_eq!(session.state(), StreamState::Idle);
@@ -308,7 +308,7 @@ async fn failed_connect_surfaces_error_and_releases_the_pipeline() {
         ..Default::default()
     };
     let audio = Box::new(SineAudioSource::new(44_100, true, 1024));
-    session.start(profile, audio, None).unwrap();
+    session.start(vec![profile], audio, None).unwrap();
 
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_secs(10) && session.is_active() {
@@ -378,7 +378,7 @@ async fn on_air_recording_uses_its_own_quality() {
     };
     session
         .start(
-            profile,
+            vec![profile],
             Box::new(SineAudioSource::new(44_100, true, 1024)),
             None,
         )

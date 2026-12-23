@@ -126,7 +126,7 @@ impl RecordSession {
         let mut pipeline = AudioPipeline::new(
             audio_source,
             encoder,
-            None, // Record-only mode: transport is None
+            Vec::new(), // Record-only: no transports
             Some(sink),
             on_mic_busy,
             level_feed,

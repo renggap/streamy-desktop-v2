@@ -28,7 +28,8 @@ type MicBusyFn = Arc<dyn Fn(String) + Send + Sync>;
 pub struct AudioPipeline {
     capture: Box<dyn AudioSource>,
     encoder: Arc<Mutex<Mp3Encoder>>,
-    transport: Option<Arc<StreamTransport>>,
+    /// Every destination gets the same encoded frames (multi-server broadcast).
+    transports: Vec<Arc<StreamTransport>>,
     active_sink: Arc<Mutex<Option<Box<dyn StreamSink>>>>,
     pending_sink: Arc<Mutex<Option<Box<dyn StreamSink>>>>,
     stop_sink_requested: Arc<AtomicBool>,
@@ -43,7 +44,7 @@ impl AudioPipeline {
     pub fn new(
         capture: Box<dyn AudioSource>,
         encoder: Mp3Encoder,
-        transport: Option<Arc<StreamTransport>>,
+        transports: Vec<Arc<StreamTransport>>,
         sink: Option<Box<dyn StreamSink>>,
         on_mic_busy: MicBusyFn,
         level_feed: Option<LevelFeedFn>,
@@ -51,7 +52,7 @@ impl AudioPipeline {
         Self {
             capture,
             encoder: Arc::new(Mutex::new(encoder)),
-            transport,
+            transports,
             active_sink: Arc::new(Mutex::new(sink)),
             pending_sink: Arc::new(Mutex::new(None)),
             stop_sink_requested: Arc::new(AtomicBool::new(false)),
@@ -86,7 +87,7 @@ impl AudioPipeline {
         self.running.store(true, Ordering::SeqCst);
         self.capture_failed.store(false, Ordering::SeqCst);
         let encoder = self.encoder.clone();
-        let transport = self.transport.clone();
+        let transports = self.transports.clone();
         let active_sink = self.active_sink.clone();
         let pending_sink = self.pending_sink.clone();
         let stop_sink_requested = self.stop_sink_requested.clone();
@@ -159,8 +160,8 @@ impl AudioPipeline {
                 enc.encode(raw_pcm).unwrap_or_default()
             };
 
-            // 6) Send to transport if streaming
-            if let Some(ref t) = transport {
+            // 6) Send to every transport if streaming
+            for t in &transports {
                 for frame in &frames {
                     t.enqueue(frame.clone());
                 }
@@ -224,7 +225,7 @@ impl AudioPipeline {
             enc.flush().unwrap_or_default()
         };
 
-        if let Some(ref t) = self.transport {
+        for t in &self.transports {
             for f in &trailing {
                 t.enqueue(f.clone());
             }

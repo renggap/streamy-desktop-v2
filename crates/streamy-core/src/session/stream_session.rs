@@ -29,11 +29,9 @@ use crate::net::transport::{ReconnectPolicy, StreamTransport};
 use crate::net::uvox::UvoxClient;
 use streamy_lame::Mp3Encoder;
 
-const DROP_UI_THROTTLE_MS: u128 = 250;
+const CLIENT_CLOSE_WAIT_MS: u64 = 300;
 /// A wrong host/port should surface quickly instead of walking the whole ladder.
 const INITIAL_CONNECT_ATTEMPTS: u32 = 4;
-/// How long stop waits for an in-flight send/handshake before forcing the socket shut.
-const CLIENT_CLOSE_WAIT_MS: u64 = 300;
 const DEFAULT_GENRE: &str = "Speech";
 
 type StreamStateCallback = Arc<dyn Fn(StreamState) + Send + Sync>;
@@ -108,6 +106,17 @@ pub struct StreamStats {
     pub recording_bytes: u64,
     pub recording_secs: u64,
     pub now_playing: Option<String>,
+    /// Per-destination numbers; one entry per server, in selection order.
+    pub servers: Vec<ServerStats>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ServerStats {
+    pub id: i64,
+    pub name: String,
+    pub state: StreamState,
+    pub bytes_sent: u64,
+    pub dropped_frames: u64,
 }
 
 type SharedClient = Arc<Mutex<Box<dyn SourceClient>>>;
@@ -117,22 +126,34 @@ type SharedClient = Arc<Mutex<Box<dyn SourceClient>>>;
 /// server really took the title.
 type TitleAckCallback = Arc<dyn Fn(TitleAck) + Send + Sync>;
 
-struct Active {
-    pipeline: AudioPipeline,
-    transport: Arc<StreamTransport>,
+/// One server connection: its own transport, client and reconnect ladder.
+/// Destinations are independent: one failing never tears the others down.
+pub(crate) struct Destination {
     client: SharedClient,
     abort: AbortHandle,
+    id: i64,
+    name: String,
+    transport: Arc<StreamTransport>,
+    /// Latest transport verdict; `None` while the worker has not reported yet.
+    state: Arc<Mutex<Option<TransportState>>>,
+    /// Title push pending for THIS server (each has its own live moment).
+    title_pending: Arc<AtomicBool>,
+    drop_baseline: AtomicU64,
+}
+
+struct Active {
+    pipeline: AudioPipeline,
+    destinations: Vec<Destination>,
     started: Instant,
     /// What the encoder actually produces (after clamping).
     config: AudioConfig,
 }
 
-/// Title to (re)announce: set by the UI, delivered by the transport worker
-/// right after a connect and between audio frames.
+/// Title to (re)announce: set by the UI, delivered by each transport worker
+/// right after its connect and between audio frames.
 #[derive(Default)]
 struct NowPlaying {
     title: Mutex<Option<String>>,
-    pending: AtomicBool,
 }
 
 pub struct StreamSession {
@@ -141,8 +162,6 @@ pub struct StreamSession {
     current_state: Mutex<StreamState>,
     state_callback: StreamStateCallback,
 
-    live_drop_baseline: AtomicU64,
-    last_drop_ui_emit: Mutex<Instant>,
     live_since: Mutex<Option<Instant>>,
     now_playing: Arc<NowPlaying>,
 
@@ -164,8 +183,6 @@ impl StreamSession {
             generation: AtomicU64::new(0),
             current_state: Mutex::new(StreamState::Idle),
             state_callback,
-            live_drop_baseline: AtomicU64::new(0),
-            last_drop_ui_emit: Mutex::new(Instant::now()),
             live_since: Mutex::new(None),
             now_playing: Arc::new(NowPlaying::default()),
             is_recording: AtomicBool::new(false),
@@ -211,16 +228,29 @@ impl StreamSession {
             (Some(p), true) => std::fs::metadata(p).map(|m| m.len()).unwrap_or(0),
             _ => 0,
         };
-        let baseline = self.live_drop_baseline.load(Ordering::SeqCst);
+        let servers: Vec<ServerStats> = a
+            .destinations
+            .iter()
+            .map(|d| ServerStats {
+                id: d.id,
+                name: d.name.clone(),
+                state: self.destination_state(d),
+                bytes_sent: d.transport.bytes_sent(),
+                dropped_frames: d
+                    .transport
+                    .dropped_frames()
+                    .saturating_sub(d.drop_baseline.load(Ordering::SeqCst)),
+            })
+            .collect();
         StreamStats {
-            bytes_sent: a.transport.bytes_sent(),
+            bytes_sent: servers.iter().map(|s| s.bytes_sent).sum(),
             live_secs: self
                 .live_since
                 .lock()
                 .map(|t| t.elapsed().as_secs())
                 .unwrap_or(0),
             session_secs: a.started.elapsed().as_secs(),
-            dropped_frames: a.transport.dropped_frames().saturating_sub(baseline),
+            dropped_frames: servers.iter().map(|s| s.dropped_frames).sum(),
             recording,
             recording_path: if recording { recording_path } else { None },
             recording_bytes,
@@ -233,105 +263,235 @@ impl StreamSession {
                 0
             },
             now_playing: self.now_playing.title.lock().clone(),
+            servers,
         }
+    }
+
+    /// Map a destination's latest transport verdict to the UI state.
+    fn destination_state(&self, d: &Destination) -> StreamState {
+        match d.state.lock().clone() {
+            None => StreamState::Connecting,
+            Some(TransportState::Connecting) => StreamState::Connecting,
+            Some(TransportState::Live) => StreamState::Live { dropped_frames: 0 },
+            Some(TransportState::Reconnecting { attempt })
+            | Some(TransportState::Backoff { attempt, .. }) => {
+                if attempt == 0 {
+                    StreamState::Connecting
+                } else {
+                    StreamState::Reconnecting { attempt }
+                }
+            }
+            Some(TransportState::Backpressure { .. }) => self.state(),
+            Some(TransportState::Failed { reason }) => StreamState::Error { reason },
+        }
+    }
+
+    /// Aggregate state: any live server is Live; else any still trying is
+    /// Connecting/Reconnecting; else Error once every server gave up.
+    fn aggregate_state(&self) -> StreamState {
+        let active = self.active.lock();
+        let Some(a) = active.as_ref() else {
+            return self.current_state.lock().clone();
+        };
+        let states: Vec<StreamState> = a.destinations.iter().map(|d| self.destination_state(d)).collect();
+        let dropped: u64 = states
+            .iter()
+            .filter_map(|s| match s {
+                StreamState::Live { dropped_frames } => Some(*dropped_frames),
+                _ => None,
+            })
+            .sum();
+        if states.iter().any(|s| matches!(s, StreamState::Live { .. })) {
+            return StreamState::Live { dropped_frames: dropped };
+        }
+        let mut max_attempt = 0;
+        let mut any_trying = false;
+        for s in &states {
+            match s {
+                StreamState::Connecting => any_trying = true,
+                StreamState::Reconnecting { attempt } => {
+                    any_trying = true;
+                    max_attempt = max_attempt.max(*attempt);
+                }
+                _ => {}
+            }
+        }
+        if any_trying {
+            return if max_attempt == 0 {
+                StreamState::Connecting
+            } else {
+                StreamState::Reconnecting {
+                    attempt: max_attempt,
+                }
+            };
+        }
+        // Every server terminal: report the first error (they all failed).
+        let reason = states
+            .iter()
+            .find_map(|s| match s {
+                StreamState::Error { reason } => Some(reason.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "all servers failed".into());
+        StreamState::Error { reason }
+    }
+
+    /// Called after any destination's verdict changes: refresh the aggregate
+    /// and fail the whole session only when EVERY server has given up.
+    fn refresh_aggregate(self: &Arc<Self>, gen: u64) {
+        if !self.is_current(gen) {
+            return;
+        }
+        let next = self.aggregate_state();
+        match &next {
+            StreamState::Live { .. } => {
+                if !matches!(*self.live_since.lock(), Some(_)) {
+                    *self.live_since.lock() = Some(Instant::now());
+                }
+            }
+            StreamState::Error { .. } => {
+                *self.live_since.lock() = None;
+                // Still-live peers must not be torn down by one failure.
+                let active = self.active.lock();
+                let any_alive = active.as_ref().is_some_and(|a| {
+                    a.destinations.iter().any(|d| {
+                        !matches!(
+                            d.state.lock().as_ref(),
+                            Some(TransportState::Failed { .. })
+                        )
+                    })
+                });
+                if any_alive {
+                    return;
+                }
+                drop(active);
+                self.fail(gen, match next {
+                    StreamState::Error { reason } => reason,
+                    _ => unreachable!(),
+                });
+                return;
+            }
+            _ => *self.live_since.lock() = None,
+        }
+        self.set_state_if_changed(next);
     }
 
     pub fn start(
         self: &Arc<Self>,
-        profile: StreamProfile,
+        profiles: Vec<StreamProfile>,
         audio_source: Box<dyn AudioSource>,
         level_feed: Option<LevelFeedFn>,
     ) -> Result<(), String> {
         self.stop_and_shutdown(false);
 
-        if profile.host.trim().is_empty() {
-            return Err("No server address configured for this profile".into());
+        let Some(primary) = profiles.first() else {
+            return Err("no_profile".into());
+        };
+        for p in &profiles {
+            if p.host.trim().is_empty() {
+                return Err(format!("No server address configured for {}", p.name));
+            }
+            // Only a LAME encoder ships, so the wire format is always MP3. Sending
+            // MP3 frames labelled audio/aacp makes DNAS reject or garble the stream.
+            if p.codec != Codec::MP3 {
+                tracing::warn!(
+                    "profile codec {:?} unsupported by this build; streaming MP3",
+                    p.codec
+                );
+            }
         }
-
-        // Only a LAME encoder ships, so the wire format is always MP3. Sending
-        // MP3 frames labelled audio/aacp makes DNAS reject or garble the stream.
-        if profile.codec != Codec::MP3 {
-            tracing::warn!(
-                "profile codec {:?} unsupported by this build; streaming MP3",
-                profile.codec
-            );
+        // ponytail: one encoder feeds every server. A server whose clamped
+        // format differs from the first selection is refused up front rather
+        // than silently sent the wrong bitrate. Per-server encoders if a user
+        // ever needs mixed formats in one broadcast.
+        let clamp = |p: &StreamProfile| {
+            AudioConfigRules::clamp(AudioConfig {
+                codec: Codec::MP3,
+                bitrate_kbps: p.bitrate_kbps,
+                sample_rate_hz: p.sample_rate_hz,
+                mono: p.mono,
+            })
+        };
+        let cfg = clamp(primary);
+        let mismatched: Vec<&str> = profiles
+            .iter()
+            .filter(|p| clamp(p) != cfg)
+            .map(|p| p.name.as_str())
+            .collect();
+        if !mismatched.is_empty() {
+            return Err(format!(
+                "audio_config_mismatch: {} must use {} kbps / {} Hz / {} like {}",
+                mismatched.join(", "),
+                cfg.bitrate_kbps,
+                cfg.sample_rate_hz,
+                if cfg.mono { "mono" } else { "stereo" },
+                primary.name
+            ));
         }
-        let cfg = AudioConfigRules::clamp(AudioConfig {
-            codec: Codec::MP3,
-            bitrate_kbps: profile.bitrate_kbps,
-            sample_rate_hz: profile.sample_rate_hz,
-            mono: profile.mono,
-        });
 
         let encoder = Mp3Encoder::new(cfg.sample_rate_hz, cfg.bitrate_kbps, cfg.mono)
             .map_err(|e| format!("Failed to create MP3 encoder: {:?}", e))?;
 
-        let station = StationInfo {
-            url: if profile.station_url.trim().is_empty() {
-                StationInfo::default().url
-            } else {
-                profile.station_url.trim().to_string()
-            },
-            public: profile.public,
-        };
         let channels = if cfg.mono { 1 } else { 2 };
         let mime = "audio/mpeg".to_string();
+        let bitrate_kbps = cfg.bitrate_kbps;
 
-        let is_dj = profile.mode == BroadcastMode::DJ;
-        let mut source: Box<dyn SourceClient> = if !is_dj {
-            Box::new(
-                UvoxClient::new(
-                    profile.host.clone(),
-                    profile.port,
-                    profile.sid,
-                    profile.password.clone(),
-                    mime,
-                    cfg.sample_rate_hz,
-                    channels,
-                    None,
+        // Claim a generation for this session; everything below is tagged with it.
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+        let mut destinations: Vec<Destination> = Vec::with_capacity(profiles.len());
+        let mut transports: Vec<Arc<StreamTransport>> = Vec::with_capacity(profiles.len());
+
+        for profile in profiles {
+            let station = StationInfo {
+                url: if profile.station_url.trim().is_empty() {
+                    StationInfo::default().url
+                } else {
+                    profile.station_url.trim().to_string()
+                },
+                public: profile.public,
+            };
+            let is_dj = profile.mode == BroadcastMode::DJ;
+            let mut source: Box<dyn SourceClient> = if !is_dj {
+                Box::new(
+                    UvoxClient::new(
+                        profile.host.clone(),
+                        profile.port,
+                        profile.sid,
+                        profile.password.clone(),
+                        mime.clone(),
+                        cfg.sample_rate_hz,
+                        channels,
+                        None,
+                    )
+                    .with_station(station),
                 )
-                .with_station(station),
-            )
-        } else {
-            // DJ mode: authenticate with the DJ credential pair
-            // (dj_user + dj_password), not the source password.
-            let dj_port = profile.dj_port.unwrap_or(profile.port);
-            let dj_password = profile
-                .dj_password
-                .clone()
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| profile.password.clone());
-            let dj_user = profile.dj_user.clone().filter(|u| !u.trim().is_empty());
-            match profile.dj_protocol {
-                DjProtocol::ULTRAVOX => {
-                    // SHOUTcast DJ ports come in several styles, all live-probed on Android:
-                    // panels may advertise a v1 login whose source port is the listed port + 1
-                    // (Centova / sc_trans2), others speak only Ultravox on the listed port, and
-                    // raw sc_trans opens djport2 at the listed port + 2 (Centova convention:
-                    // panel 8092, v1 on 8093, Ultravox DJ on 8094). An Ultravox DJ that only
-                    // tries the entered port dead-ends at sc_trans's Weblet, which stays SILENT
-                    // on binary handshakes -> a ~6 s timeout that looks like "connected, then
-                    // dropped after a few seconds". So try v1 on +1 first, then Ultravox on the
-                    // listed port, then Ultravox on +2. The wire is always MP3 here, so the v1
-                    // leg's MP3-only rule holds.
-                    let uvox = Box::new(
-                        UvoxClient::new(
-                            profile.host.clone(),
-                            dj_port,
-                            profile.sid,
-                            dj_password.clone(),
-                            mime.clone(),
-                            cfg.sample_rate_hz,
-                            channels,
-                            dj_user.clone(),
-                        )
-                        .with_station(station.dup()),
-                    ) as Box<dyn SourceClient>;
-                    let uvox_alt = if dj_port < 65_533 {
-                        Box::new(
+            } else {
+                // DJ mode: authenticate with the DJ credential pair
+                // (dj_user + dj_password), not the source password.
+                let dj_port = profile.dj_port.unwrap_or(profile.port);
+                let dj_password = profile
+                    .dj_password
+                    .clone()
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| profile.password.clone());
+                let dj_user = profile.dj_user.clone().filter(|u| !u.trim().is_empty());
+                match profile.dj_protocol {
+                    DjProtocol::ULTRAVOX => {
+                        // SHOUTcast DJ ports come in several styles, all live-probed on Android:
+                        // panels may advertise a v1 login whose source port is the listed port + 1
+                        // (Centova / sc_trans2), others speak only Ultravox on the listed port, and
+                        // raw sc_trans opens djport2 at the listed port + 2 (Centova convention:
+                        // panel 8092, v1 on 8093, Ultravox DJ on 8094). An Ultravox DJ that only
+                        // tries the entered port dead-ends at sc_trans's Weblet, which stays SILENT
+                        // on binary handshakes -> a ~6 s timeout that looks like "connected, then
+                        // dropped after a few seconds". So try v1 on +1 first, then Ultravox on the
+                        // listed port, then Ultravox on +2. The wire is always MP3 here, so the v1
+                        // leg's MP3-only rule holds.
+                        let uvox = Box::new(
                             UvoxClient::new(
                                 profile.host.clone(),
-                                dj_port + 2,
+                                dj_port,
                                 profile.sid,
                                 dj_password.clone(),
                                 mime.clone(),
@@ -340,132 +500,168 @@ impl StreamSession {
                                 dj_user.clone(),
                             )
                             .with_station(station.dup()),
-                        ) as Box<dyn SourceClient>
-                    } else {
-                        uvox.clone_box()
-                    };
-                    let ultravox_chain = Box::new(FallbackSourceClient::new(uvox, uvox_alt))
-                        as Box<dyn SourceClient>;
-                    if dj_port < 65_535 {
-                        let v1 = Box::new(ShoutcastV1Client::new(
+                        ) as Box<dyn SourceClient>;
+                        let uvox_alt = if dj_port < 65_533 {
+                            Box::new(
+                                UvoxClient::new(
+                                    profile.host.clone(),
+                                    dj_port + 2,
+                                    profile.sid,
+                                    dj_password.clone(),
+                                    mime.clone(),
+                                    cfg.sample_rate_hz,
+                                    channels,
+                                    dj_user.clone(),
+                                )
+                                .with_station(station.dup()),
+                            ) as Box<dyn SourceClient>
+                        } else {
+                            uvox.clone_box()
+                        };
+                        let ultravox_chain = Box::new(FallbackSourceClient::new(uvox, uvox_alt))
+                            as Box<dyn SourceClient>;
+                        if dj_port < 65_535 {
+                            let v1 = Box::new(ShoutcastV1Client::new(
+                                profile.host.clone(),
+                                dj_port + 1,
+                                dj_user.clone().unwrap_or_default(),
+                                dj_password,
+                                dj_port, // titles: admin.cgi on the listed (panel) port
+                            )) as Box<dyn SourceClient>;
+                            Box::new(FallbackSourceClient::new(v1, ultravox_chain))
+                        } else {
+                            ultravox_chain
+                        }
+                    }
+                    DjProtocol::ICECAST => Box::new(
+                        IcecastSourceClient::new(
                             profile.host.clone(),
-                            dj_port + 1,
-                            dj_user.clone().unwrap_or_default(),
+                            dj_port,
+                            profile.dj_mount.clone().unwrap_or_else(|| "/".into()),
+                            profile.dj_user.clone().unwrap_or_default(),
                             dj_password,
-                            dj_port, // titles: admin.cgi on the listed (panel) port
-                        )) as Box<dyn SourceClient>;
-                        Box::new(FallbackSourceClient::new(v1, ultravox_chain))
-                    } else {
-                        ultravox_chain
-                    }
-                }
-                DjProtocol::ICECAST => Box::new(
-                    IcecastSourceClient::new(
-                        profile.host.clone(),
-                        dj_port,
-                        profile.dj_mount.clone().unwrap_or_else(|| "/".into()),
-                        profile.dj_user.clone().unwrap_or_default(),
-                        dj_password,
-                        mime,
-                    )
-                    .with_station(station),
-                ),
-            }
-        };
-
-        // The source reports the server's verdict on every title push; only a
-        // USER-initiated push's verdict is forwarded to the UI (see
-        // [user_ack_title]) so automatic announces and replays stay silent.
-        let title_ack_cb = self.title_ack.lock().clone();
-        let user_ack_title = self.user_ack_title.clone();
-        source.set_title_ack(Arc::new(move |ack| {
-            let is_user_push = {
-                let mut expected = user_ack_title.lock();
-                match expected.as_deref() {
-                    Some(t) if t == ack.title => {
-                        *expected = None;
-                        true
-                    }
-                    _ => false,
+                            mime.clone(),
+                        )
+                        .with_station(station),
+                    ),
                 }
             };
-            if is_user_push {
-                title_ack_cb(ack);
-            }
-        }));
 
-        let abort = source.abort_handle();
-        let client: SharedClient = Arc::new(Mutex::new(source));
+            // The source reports the server's verdict on every title push; only a
+            // USER-initiated push's verdict is forwarded to the UI (see
+            // [user_ack_title]) so automatic announces and replays stay silent.
+            let title_ack_cb = self.title_ack.lock().clone();
+            let user_ack_title = self.user_ack_title.clone();
+            source.set_title_ack(Arc::new(move |ack| {
+                let is_user_push = {
+                    let mut expected = user_ack_title.lock();
+                    match expected.as_deref() {
+                        Some(t) if t == ack.title => {
+                            *expected = None;
+                            true
+                        }
+                        _ => false,
+                    }
+                };
+                if is_user_push {
+                    title_ack_cb(ack);
+                }
+            }));
 
-        // Claim a generation for this session; everything below is tagged with it.
-        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let abort = source.abort_handle();
+            let client: SharedClient = Arc::new(Mutex::new(source));
+            let title_pending = Arc::new(AtomicBool::new(false));
+            let dest_state_slot: Arc<Mutex<Option<TransportState>>> = Arc::new(Mutex::new(None));
 
-        let station_name = if profile.stream_name.trim().is_empty() {
-            profile.name.trim().to_string()
-        } else {
-            profile.stream_name.trim().to_string()
-        };
-        let genre = if profile.genre.trim().is_empty() {
-            DEFAULT_GENRE.to_string()
-        } else {
-            profile.genre.trim().to_string()
-        };
+            let station_name = if profile.stream_name.trim().is_empty() {
+                profile.name.trim().to_string()
+            } else {
+                profile.stream_name.trim().to_string()
+            };
+            let genre = if profile.genre.trim().is_empty() {
+                DEFAULT_GENRE.to_string()
+            } else {
+                profile.genre.trim().to_string()
+            };
 
-        // Connect callback (transport worker, blocking pool)
-        let client_conn = client.clone();
-        let np_conn = self.now_playing.clone();
-        let bitrate_kbps = cfg.bitrate_kbps;
-        let connect_fn = Arc::new(move || {
-            let mut cl = client_conn.lock();
-            cl.connect(bitrate_kbps, &station_name, &genre)?;
-            // A fresh connection has no title yet: re-announce the current one.
-            if np_conn.title.lock().is_some() {
-                np_conn.pending.store(true, Ordering::SeqCst);
-            }
-            Ok(())
-        });
+            // Connect callback (transport worker, blocking pool)
+            let client_conn = client.clone();
+            let np_conn = self.now_playing.clone();
+            let pending_conn = title_pending.clone();
+            let connect_fn = Arc::new(move || {
+                let mut cl = client_conn.lock();
+                cl.connect(bitrate_kbps, &station_name, &genre)?;
+                // A fresh connection has no title yet: re-announce the current one.
+                if np_conn.title.lock().is_some() {
+                    pending_conn.store(true, Ordering::SeqCst);
+                }
+                Ok(())
+            });
 
-        // Send callback (transport worker). Pending titles ride between frames so
-        // the UI never blocks on the client lock.
-        let client_send = client.clone();
-        let np_send = self.now_playing.clone();
-        let send_fn = Arc::new(move |frame: &[u8]| {
-            let mut cl = client_send.lock();
-            cl.send(frame)?;
-            if np_send.pending.swap(false, Ordering::SeqCst) {
-                let title = np_send.title.lock().clone();
-                if let Some(t) = title {
-                    if let Err(e) = cl.update_now_playing(&t) {
-                        tracing::warn!("now-playing update failed: {e}");
-                        // The push died on the wire (e.g. a failing 0x902 write on
-                        // a dying socket): keep the title pending so the next
-                        // frame — or the reconnect's replay — tries again instead
-                        // of silently dropping it.
-                        np_send.pending.store(true, Ordering::SeqCst);
+            // Send callback (transport worker). Pending titles ride between frames so
+            // the UI never blocks on the client lock.
+            let client_send = client.clone();
+            let np_send = self.now_playing.clone();
+            let pending_send = title_pending.clone();
+            let send_fn = Arc::new(move |frame: &[u8]| {
+                let mut cl = client_send.lock();
+                cl.send(frame)?;
+                if pending_send.swap(false, Ordering::SeqCst) {
+                    let title = np_send.title.lock().clone();
+                    if let Some(t) = title {
+                        if let Err(e) = cl.update_now_playing(&t) {
+                            tracing::warn!("now-playing update failed: {e}");
+                            // The push died on the wire (e.g. a failing 0x902 write on
+                            // a dying socket): keep the title pending so the next
+                            // frame — or the reconnect's replay — tries again instead
+                            // of silently dropping it.
+                            pending_send.store(true, Ordering::SeqCst);
+                        }
                     }
                 }
-            }
-            Ok(())
-        });
+                Ok(())
+            });
 
-        let session_weak = Arc::downgrade(self);
-        let on_state_fn = Arc::new(move |ts: TransportState| {
-            if let Some(session) = session_weak.upgrade() {
-                session.handle_transport_state(gen, ts);
-            }
-        });
+            // Per-destination verdicts drive the aggregate; stale generations are
+            // ignored so a stopped server can't resurrect state.
+            let session_weak = Arc::downgrade(self);
+            let dest_state = dest_state_slot.clone();
+            let on_state_fn = Arc::new(move |ts: TransportState| {
+                {
+                    // Backpressure is a pulse, not a state: keep Live visible.
+                    if !matches!(ts, TransportState::Backpressure { .. }) {
+                        *dest_state.lock() = Some(ts.clone());
+                    }
+                }
+                if let Some(session) = session_weak.upgrade() {
+                    session.handle_transport_state(gen, ts);
+                }
+            });
 
-        let transport = Arc::new(StreamTransport::new(connect_fn, send_fn, on_state_fn, None));
-        transport.set_policy(ReconnectPolicy {
-            auto_reconnect: profile.auto_reconnect,
-            initial_max_attempts: INITIAL_CONNECT_ATTEMPTS,
-            max_attempts: MAX_ATTEMPTS,
-        });
-        // Whatever ends the worker (stop, give-up, failure), the socket closes there.
-        let client_exit = client.clone();
-        transport.set_on_exit(Box::new(move || {
-            client_exit.lock().close();
-        }));
+            let transport = Arc::new(StreamTransport::new(connect_fn, send_fn, on_state_fn, None));
+            transport.set_policy(ReconnectPolicy {
+                auto_reconnect: profile.auto_reconnect,
+                initial_max_attempts: INITIAL_CONNECT_ATTEMPTS,
+                max_attempts: MAX_ATTEMPTS,
+            });
+            // Whatever ends the worker (stop, give-up, failure), the socket closes there.
+            let client_exit = client.clone();
+            transport.set_on_exit(Box::new(move || {
+                client_exit.lock().close();
+            }));
+
+            destinations.push(Destination {
+                client,
+                abort,
+                id: profile.id,
+                name: profile.name.clone(),
+                transport: transport.clone(),
+                state: dest_state_slot,
+                title_pending,
+                drop_baseline: AtomicU64::new(0),
+            });
+            transports.push(transport);
+        }
 
         let session_for_mic = Arc::downgrade(self);
         let on_mic_error = Arc::new(move |reason: String| {
@@ -477,7 +673,7 @@ impl StreamSession {
         let mut pipeline = AudioPipeline::new(
             audio_source,
             encoder,
-            Some(transport.clone()),
+            transports,
             None,
             on_mic_error,
             level_feed,
@@ -485,8 +681,10 @@ impl StreamSession {
 
         if let Err(e) = pipeline.start() {
             pipeline.stop();
-            transport.stop();
-            client.lock().close();
+            for d in &destinations {
+                d.transport.stop();
+                d.client.lock().close();
+            }
             return Err(e);
         }
 
@@ -494,18 +692,20 @@ impl StreamSession {
             let mut active = self.active.lock();
             *active = Some(Active {
                 pipeline,
-                transport: transport.clone(),
-                client,
-                abort,
+                destinations,
                 started: Instant::now(),
                 config: cfg,
             });
         }
-        self.live_drop_baseline.store(0, Ordering::SeqCst);
         *self.live_since.lock() = None;
 
         self.set_state(StreamState::Connecting);
-        transport.start();
+        let active = self.active.lock();
+        if let Some(a) = active.as_ref() {
+            for d in &a.destinations {
+                d.transport.start();
+            }
+        }
 
         Ok(())
     }
@@ -514,65 +714,12 @@ impl StreamSession {
         self.generation.load(Ordering::SeqCst) == gen
     }
 
-    fn handle_transport_state(self: &Arc<Self>, gen: u64, ts: TransportState) {
-        if !self.is_current(gen) {
-            return;
-        }
-        match ts {
-            TransportState::Connecting => {
-                *self.live_since.lock() = None;
-                self.set_state(StreamState::Connecting);
-            }
-            TransportState::Live => {
-                let baseline = self
-                    .active
-                    .lock()
-                    .as_ref()
-                    .map(|a| a.transport.dropped_frames())
-                    .unwrap_or(0);
-                self.live_drop_baseline.store(baseline, Ordering::SeqCst);
-                *self.live_since.lock() = Some(Instant::now());
-                self.set_state(StreamState::Live { dropped_frames: 0 });
-            }
-            TransportState::Reconnecting { attempt } => {
-                *self.live_since.lock() = None;
-                self.set_state(StreamState::Reconnecting { attempt });
-            }
-            TransportState::Backoff { attempt, .. } => {
-                *self.live_since.lock() = None;
-                let state = if attempt == 0 {
-                    StreamState::Connecting
-                } else {
-                    StreamState::Reconnecting { attempt }
-                };
-                self.set_state(state);
-            }
-            TransportState::Backpressure { drops } => {
-                let baseline = self.live_drop_baseline.load(Ordering::SeqCst);
-                let current_drops = drops.saturating_sub(baseline);
-
-                let mut last_emit = self.last_drop_ui_emit.lock();
-                if last_emit.elapsed().as_millis() >= DROP_UI_THROTTLE_MS {
-                    *last_emit = Instant::now();
-                    drop(last_emit);
-                    let current = self.current_state.lock().clone();
-                    if let StreamState::Live { dropped_frames } = current {
-                        if dropped_frames != current_drops {
-                            self.set_state(StreamState::Live {
-                                dropped_frames: current_drops,
-                            });
-                        }
-                    }
-                }
-            }
-            TransportState::Failed { reason } => {
-                self.fail(gen, reason);
-            }
-        }
+    fn handle_transport_state(self: &Arc<Self>, gen: u64, _ts: TransportState) {
+        self.refresh_aggregate(gen);
     }
 
     /// Terminal failure of session `gen`: surface the error, then release the
-    /// mic, encoder and socket. Teardown runs on its own thread because this is
+    /// mic, encoder and every socket. Teardown runs on its own thread because this is
     /// called from the transport worker or a capture callback, which teardown joins.
     fn fail(self: &Arc<Self>, gen: u64, reason: String) {
         if !self.is_current(gen) {
@@ -636,8 +783,14 @@ impl StreamSession {
 
     fn push_title(&self, title: &str) {
         *self.now_playing.title.lock() = Some(title.to_string());
-        if matches!(self.state(), StreamState::Live { .. }) {
-            self.now_playing.pending.store(true, Ordering::SeqCst);
+        // Each destination ships it on its own next frame; a not-yet-live one
+        // picks it up from the shared title at connect time.
+        if let Some(a) = self.active.lock().as_ref() {
+            for d in &a.destinations {
+                if matches!(d.state.lock().as_ref(), Some(TransportState::Live)) {
+                    d.title_pending.store(true, Ordering::SeqCst);
+                }
+            }
         }
     }
 
@@ -723,19 +876,21 @@ impl StreamSession {
         // same-text announce from the next session must not false-toast.
         *self.user_ack_title.lock() = None;
 
-        // Capture first: the encoder flush enqueues the trailing frame(s).
+        // Capture first: the encoder flush enqueues the trailing frame(s) to
+        // every transport while their workers are still draining.
         active.pipeline.disarm_record();
         active.pipeline.stop();
-        active.transport.stop();
+        for d in &active.destinations {
+            d.transport.stop();
+        }
 
         // The worker closes the client on exit. If it's mid-handshake or stuck in
         // a write, don't wait on its lock: shut the socket to unblock it.
-        match active
-            .client
-            .try_lock_for(Duration::from_millis(CLIENT_CLOSE_WAIT_MS))
-        {
-            Some(mut cl) => cl.close(),
-            None => active.abort.abort(),
+        for d in &active.destinations {
+            match d.client.try_lock_for(Duration::from_millis(CLIENT_CLOSE_WAIT_MS)) {
+                Some(mut cl) => cl.close(),
+                None => d.abort.abort(),
+            }
         }
     }
 
