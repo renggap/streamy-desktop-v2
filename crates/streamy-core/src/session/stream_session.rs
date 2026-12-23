@@ -29,7 +29,9 @@ use crate::net::transport::{ReconnectPolicy, StreamTransport};
 use crate::net::uvox::UvoxClient;
 use streamy_lame::Mp3Encoder;
 
-const CLIENT_CLOSE_WAIT_MS: u64 = 300;
+/// Total across ALL destinations, not each: a wedged worker eats the budget
+/// and every one after it is aborted on the spot.
+const TEARDOWN_CLOSE_BUDGET: Duration = Duration::from_millis(300);
 /// A wrong host/port should surface quickly instead of walking the whole ladder.
 const INITIAL_CONNECT_ATTEMPTS: u32 = 4;
 const DEFAULT_GENRE: &str = "Speech";
@@ -296,7 +298,11 @@ impl StreamSession {
         let Some(a) = active.as_ref() else {
             return self.current_state.lock().clone();
         };
-        let states: Vec<StreamState> = a.destinations.iter().map(|d| self.destination_state(d)).collect();
+        let states: Vec<StreamState> = a
+            .destinations
+            .iter()
+            .map(|d| self.destination_state(d))
+            .collect();
         let dropped: u64 = states
             .iter()
             .filter_map(|s| match s {
@@ -305,7 +311,9 @@ impl StreamSession {
             })
             .sum();
         if states.iter().any(|s| matches!(s, StreamState::Live { .. })) {
-            return StreamState::Live { dropped_frames: dropped };
+            return StreamState::Live {
+                dropped_frames: dropped,
+            };
         }
         let mut max_attempt = 0;
         let mut any_trying = false;
@@ -358,20 +366,20 @@ impl StreamSession {
                 let active = self.active.lock();
                 let any_alive = active.as_ref().is_some_and(|a| {
                     a.destinations.iter().any(|d| {
-                        !matches!(
-                            d.state.lock().as_ref(),
-                            Some(TransportState::Failed { .. })
-                        )
+                        !matches!(d.state.lock().as_ref(), Some(TransportState::Failed { .. }))
                     })
                 });
                 if any_alive {
                     return;
                 }
                 drop(active);
-                self.fail(gen, match next {
-                    StreamState::Error { reason } => reason,
-                    _ => unreachable!(),
-                });
+                self.fail(
+                    gen,
+                    match next {
+                        StreamState::Error { reason } => reason,
+                        _ => unreachable!(),
+                    },
+                );
                 return;
             }
             _ => *self.live_since.lock() = None,
@@ -888,9 +896,12 @@ impl StreamSession {
         }
 
         // The worker closes the client on exit. If it's mid-handshake or stuck in
-        // a write, don't wait on its lock: shut the socket to unblock it.
+        // a write, don't wait on its lock: shut the socket to unblock it. One
+        // shared deadline so N wedged servers still stop in ~300 ms.
+        let deadline = Instant::now() + TEARDOWN_CLOSE_BUDGET;
         for d in &active.destinations {
-            match d.client.try_lock_for(Duration::from_millis(CLIENT_CLOSE_WAIT_MS)) {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            match d.client.try_lock_for(wait) {
                 Some(mut cl) => cl.close(),
                 None => d.abort.abort(),
             }
