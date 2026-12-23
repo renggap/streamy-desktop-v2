@@ -56,7 +56,7 @@ int main(void) {
         lame_close(g);
     }
 
-    /* Low bitrate (MP3 16 kbps @ 44.1 kHz): LAME 4.0 keeps the full rate (no halving) — the
+    /* Low bitrate (MP3 16 kbps @ 44.1 kHz): LAME 4.x keeps the full rate (no halving) — the
      * read-back still returns 44100. The Kotlin check(outSampleRateHz == sampleRateHz) is the
      * tripwire IF any config ever produces a mismatch; this proves the read-back plumbing is
      * live (returns the actual value, not a hardcoded echo of the input). */

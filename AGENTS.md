@@ -20,7 +20,7 @@ crates/streamy-core/        platform-neutral core (Linux + Windows)
                             decoder (symphonia), player, switch (mic<->playlist), denoise (RNNoise)
   src/session/              stream_session (lifecycle, reconnect, title ack, N destinations), record_session
   tests/                    golden vectors, mock servers, session/transport lifecycle, env-gated live test
-crates/streamy-lame/        vendored LAME 4.0 (encoder-only subset) + safe Rust FFI wrapper
+crates/streamy-lame/        vendored LAME 4.1 (encoder-only subset) + safe Rust FFI wrapper
 src-tauri/                  Windows shell: audio_cpal (WASAPI in), audio_out (speaker monitor),
                             power, secrets (Credential Manager), storage/ (SQLite + prefs JSON),
                             commands.rs (IPC), events.rs, tray.rs, logging.rs, updater.rs
