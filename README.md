@@ -1,6 +1,6 @@
 # Streamy Desktop v2
 
-Windows desktop app (Tauri 2 + Rust + Svelte 5) that streams the microphone (with RNNoise noise suppression) or a local-file playlist (switchable live) to SHOUTcast v2 (DNAS2) and Icecast servers over Ultravox 2.1 or ICE/1.0, plus an MP3 recorder with its own quality setting. Updates itself silently from GitHub Releases. Faithfully ported from Streamy Android.
+Windows desktop app (Tauri 2 + Rust + Svelte 5) that streams the microphone (with DeepFilterNet3 noise suppression) or a local-file playlist (switchable live) to SHOUTcast v2 (DNAS2) and Icecast servers over Ultravox 2.1 or ICE/1.0, plus an MP3 recorder with its own quality setting. Updates itself silently from GitHub Releases. Faithfully ported from Streamy Android.
 
 ## Hard Rules & Principles
 
@@ -23,7 +23,7 @@ streamy-desktop-v2/
       src/net/                     UvoxClient, IcecastSourceClient, StreamTransport
       src/audio/                   AudioSource trait, pipeline, rubato resample, stream sinks
                                    (pass-through or re-encoding), symphonia file decoder, playlist
-                                   player, mic/playlist switch, RNNoise mic processor (nnnoiseless)
+                                   player, mic/playlist switch, DeepFilterNet3 mic processor (dfn3_rs)
       src/session/                 stream_session, record_session
       tests/                       Golden vector unit tests, mock servers, session lifecycle
     streamy-lame/                  Vendored LAME 4.1 (encoder-only) + safe Rust FFI wrapper

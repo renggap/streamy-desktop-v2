@@ -18,7 +18,9 @@ parking_lot = "0.12"
 serde = { version = "1.0", features = ["derive"] }
 # Local file playback (playlist source). Pure Rust, no system codecs.
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "alac"] }
-nnnoiseless = { version = "0.5.2", default-features = false }
+# Microphone noise suppression (DeepFilterNet3 via the pure-Rust `dfn3_rs`).
+# 5 MB model embedded in the crate; realfft is its only direct dependency.
+dfn3_rs = "0.1.2"
 
 [dev-dependencies]
 serde_json = "1.0"

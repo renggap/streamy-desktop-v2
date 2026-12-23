@@ -4,7 +4,7 @@ Guide for coding agents working in this repository. Human-facing overview lives 
 
 ## What this is
 
-Streamy Desktop v2: Windows desktop app (Tauri 2 + Rust + Svelte 5) that streams a microphone (RNNoise noise suppression) or a local-file playlist to SHOUTcast v2 (DNAS2) / SHOUTcast v1 / Icecast (AzuraCast DJ), plus an MP3 recorder with its own quality setting. Silent auto-update from GitHub Releases. Ported from Streamy Android.
+Streamy Desktop v2: Windows desktop app (Tauri 2 + Rust + Svelte 5) that streams a microphone (DeepFilterNet3 noise suppression) or a local-file playlist to SHOUTcast v2 (DNAS2) / SHOUTcast v1 / Icecast (AzuraCast DJ), plus an MP3 recorder with its own quality setting. Silent auto-update from GitHub Releases. Ported from Streamy Android.
 
 Dev machine is Linux; the product is Windows-only. Keep the Windows-specific shell in `src-tauri/`; everything else must build and test on Linux.
 
@@ -17,7 +17,7 @@ crates/streamy-core/        platform-neutral core (Linux + Windows)
                             backoff, level, teardown_state
   src/net/                  uvox (Ultravox 2.1), icecast, shoutcast_v1, fallback, transport, client
   src/audio/                source trait, pipeline, resample (rubato), sink (MP3 direct/encode),
-                            decoder (symphonia), player, switch (mic<->playlist), denoise (RNNoise)
+                            decoder (symphonia), player, switch (mic<->playlist), denoise (DeepFilterNet3)
   src/session/              stream_session (lifecycle, reconnect, title ack, N destinations), record_session
   tests/                    golden vectors, mock servers, session/transport lifecycle, env-gated live test
 crates/streamy-lame/        vendored LAME 4.1 (encoder-only subset) + safe Rust FFI wrapper

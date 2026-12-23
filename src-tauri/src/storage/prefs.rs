@@ -87,7 +87,7 @@ pub struct AppSettings {
     pub player_volume: f32,
     /// What the playlist does when a track ends.
     pub play_mode: PlayMode,
-    /// RNNoise strength on the mic (never the playlist).
+    /// DeepFilterNet3 strength on the mic (never the playlist).
     pub noise_suppression: NoiseSuppression,
     /// Quality of every recording, on air or standalone (MP3, 44.1 kHz).
     pub record_bitrate_kbps: u32,

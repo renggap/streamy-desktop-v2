@@ -1,22 +1,25 @@
-//! Microphone noise suppression (RNNoise, via the pure-Rust `nnnoiseless` port).
+//! Microphone noise suppression (DeepFilterNet3 via the pure-Rust `dfn3_rs`).
 //!
-//! RNNoise only runs at 48 kHz in 480-frame (10 ms) blocks, so the mic is
-//! converted to 48 kHz first, denoised per channel, then converted to the
-//! encoder's format. The strength is a wet/dry blend: the dry path is delayed
-//! by RNNoise's own 480-sample latency so the two never comb-filter, and the
-//! blend ramps over a block so changing it live doesn't click.
+//! The model runs at 48 kHz in 480-frame (10 ms) blocks, one instance per
+//! channel, so the mic is converted to 48 kHz first, denoised, then converted
+//! to the encoder's format. Output lags input by a fixed 30 ms (`ALGORITHM_DELAY`,
+//! 10 ms STFT overlap plus two lookahead frames) whether suppression is on or
+//! off, so toggling it live never shifts the signal. Strength is the model's
+//! own `atten_lim` (how far it may pull noise down, in dB); changes ramp over
+//! 20 ms in the library so they don't click.
 
-use nnnoiseless::DenoiseState;
+use dfn3_rs::{Denoiser, ALGORITHM_DELAY, FRAME_SIZE, SAMPLE_RATE};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::audio::resample::CaptureConverter;
 use crate::audio::switch::InputControl;
 
-const RATE: u32 = 48_000;
-const BLOCK: usize = DenoiseState::FRAME_SIZE;
-/// RNNoise works on 16-bit-range floats.
-const SCALE: f32 = 32_768.0;
+const RATE: u32 = SAMPLE_RATE;
+const BLOCK: usize = FRAME_SIZE;
+/// Length of the library's fade-in when inference resumes; match it for ramp changes.
+const RAMP: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -29,15 +32,14 @@ pub enum NoiseSuppression {
 }
 
 impl NoiseSuppression {
-    /// Share of the denoised signal; the rest is the original. The leftover
-    /// noise sits about 10 dB (Low) / 20 dB (Medium) down; High removes all
-    /// RNNoise can.
-    pub fn wet(self) -> f32 {
+    /// `atten_lim` in dB: the most the model may attenuate. 0 is a clean bypass
+    /// (delayed dry audio), 100 is unlimited (the library default).
+    pub fn atten_lim_db(self) -> f32 {
         match self {
             Self::Off => 0.0,
-            Self::Low => 0.7,
-            Self::Medium => 0.9,
-            Self::High => 1.0,
+            Self::Low => 6.0,
+            Self::Medium => 18.0,
+            Self::High => 100.0,
         }
     }
 
@@ -52,11 +54,9 @@ impl NoiseSuppression {
 }
 
 struct Lane {
-    state: Option<Box<DenoiseState<'static>>>,
+    df: Denoiser,
     input: Vec<f32>,
-    /// Last block's input: the dry signal, aligned with RNNoise's output.
-    prev: Vec<f32>,
-    wet: Vec<f32>,
+    frame: [f32; BLOCK],
 }
 
 /// Device PCM -> (optionally denoised) PCM at the encoder's format.
@@ -65,7 +65,7 @@ pub struct MicProcessor {
     post: CaptureConverter,
     control: Arc<InputControl>,
     lanes: Vec<Lane>,
-    last_wet: f32,
+    last_db: f32,
     block: Vec<f32>,
 }
 
@@ -77,19 +77,21 @@ impl MicProcessor {
         out_channels: usize,
         control: Arc<InputControl>,
     ) -> Result<Self, String> {
+        let lanes = (0..out_channels)
+            .map(|_| Lane {
+                df: Denoiser::new(),
+                input: Vec::with_capacity(BLOCK * 2),
+                frame: [0.0; BLOCK],
+            })
+            .collect();
         Ok(Self {
             pre: CaptureConverter::new(in_rate, in_channels, RATE, out_channels)?,
             post: CaptureConverter::new(RATE, out_channels, out_rate, out_channels)?,
             control,
-            lanes: (0..out_channels)
-                .map(|_| Lane {
-                    state: None,
-                    input: Vec::with_capacity(BLOCK * 2),
-                    prev: vec![0.0; BLOCK],
-                    wet: vec![0.0; BLOCK],
-                })
-                .collect(),
-            last_wet: 0.0,
+            lanes,
+            // Denoiser::new() starts at the library default (100 dB); say so,
+            // or the first block never ramps to the real target.
+            last_db: NoiseSuppression::High.atten_lim_db(),
             block: Vec::with_capacity(BLOCK * out_channels),
         })
     }
@@ -99,46 +101,30 @@ impl MicProcessor {
         let ch = self.lanes.len();
         for frame in self.pre.process_f32(input).chunks_exact(ch) {
             for (lane, &s) in self.lanes.iter_mut().zip(frame) {
-                lane.input.push(s * SCALE);
+                lane.input.push(s);
             }
         }
 
         let mut out = Vec::new();
         while self.lanes[0].input.len() >= BLOCK {
-            let target = self.control.noise_suppression().wet();
-            let from = self.last_wet;
+            let target = self.control.noise_suppression().atten_lim_db();
+            let from = self.last_db;
             self.block.clear();
             self.block.resize(BLOCK * ch, 0.0);
-            let mut ramped = false;
 
             for (c, lane) in self.lanes.iter_mut().enumerate() {
-                let x = &lane.input[..BLOCK];
-                // A fresh model's first block fades in; keep it dry (wet stays 0).
-                let warm = if target > 0.0 || from > 0.0 {
-                    let warm = lane.state.is_some();
-                    lane.state
-                        .get_or_insert_with(DenoiseState::new)
-                        .process_frame(&mut lane.wet, x);
-                    warm
-                } else {
-                    lane.state = None; // off: skip the work, restart cleanly later
-                    false
-                };
-                for i in 0..BLOCK {
-                    let dry = lane.prev[i];
-                    let w = if warm {
-                        from + (target - from) * (i as f32 / BLOCK as f32)
-                    } else {
-                        0.0
-                    };
-                    self.block[i * ch + c] = (dry + (lane.wet[i] - dry) * w) / SCALE;
+                if target != from {
+                    lane.df.set_attenuation_limit_smooth(target, RAMP);
                 }
-                ramped = warm;
-                lane.prev.copy_from_slice(x);
+                lane.frame.copy_from_slice(&lane.input[..BLOCK]);
+                lane.df.process_frame(&mut lane.frame);
+                for i in 0..BLOCK {
+                    self.block[i * ch + c] = lane.frame[i];
+                }
                 lane.input.drain(..BLOCK);
             }
 
-            self.last_wet = if ramped { target } else { 0.0 };
+            self.last_db = target;
             out.extend(self.post.process(&self.block));
         }
         out
@@ -168,17 +154,6 @@ mod tests {
         input.chunks(BLOCK).flat_map(|b| p.process(b)).collect()
     }
 
-    /// What RNNoise alone makes of `input`, in i16 units.
-    fn rnnoise(input: &[f32]) -> Vec<f32> {
-        let mut st = DenoiseState::new();
-        let mut out = vec![0.0; input.len()];
-        for at in (0..input.len() - BLOCK + 1).step_by(BLOCK) {
-            let x: Vec<f32> = input[at..at + BLOCK].iter().map(|v| v * SCALE).collect();
-            st.process_frame(&mut out[at..at + BLOCK], &x);
-        }
-        out
-    }
-
     #[test]
     fn off_passes_audio_through_at_the_target_rate() {
         let control = InputControl::new(InputKind::Mic, 1.0);
@@ -187,42 +162,46 @@ mod tests {
         for _ in 0..100 {
             produced += p.process(&vec![0.25; 441 * 2]).len();
         }
-        // 1 s in -> ~1 s out, less what sits in the resamplers and the 10 ms block.
+        // 1 s in -> ~1 s out, less what sits in the resamplers and the 30 ms delay.
         assert!((21_000..=22_050).contains(&produced), "{produced}");
     }
 
     #[test]
-    fn off_is_the_input_delayed_by_one_block() {
+    fn off_is_the_input_delayed_by_the_algorithm_delay() {
         let input = noise(BLOCK * 20, 0.05, &mut 1);
         let out = run(NoiseSuppression::Off, &input);
         assert_eq!(out.len(), input.len());
-        assert!(out[..BLOCK].iter().all(|&s| s == 0));
-        for (o, x) in out[BLOCK..].iter().zip(&input) {
-            assert!((*o as f32 - x * SCALE).abs() <= 2.0, "{o} vs {}", x * SCALE);
+        assert!(out[..ALGORITHM_DELAY].iter().all(|&s| s == 0));
+        for (o, x) in out[ALGORITHM_DELAY..].iter().zip(&input) {
+            // f32_sample_to_i16 truncates with a 32767 scale, so allow 2 LSB.
+            assert!((*o as f32 - x * 32_768.0).abs() <= 2.0, "{o} vs {}", x * 32_768.0);
         }
     }
 
+    /// Delayed by ALGORITHM_DELAY, rounded to i16 the way `post.process` does.
+    fn delayed(input: &[f32]) -> Vec<i16> {
+        (0..input.len())
+            .map(|i| {
+                let s = i.checked_sub(ALGORITHM_DELAY).map(|j| input[j]).unwrap_or(0.0);
+                (s * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+            })
+            .collect()
+    }
+
     #[test]
-    fn strength_blends_rnnoise_output_with_the_aligned_original() {
-        let input = noise(BLOCK * 20, 0.05, &mut 2);
-        let wet = rnnoise(&input);
-        for level in [
-            NoiseSuppression::Low,
-            NoiseSuppression::Medium,
-            NoiseSuppression::High,
-        ] {
+    fn suppression_pulls_noise_down_and_keeps_latency_constant() {
+        let input = noise(BLOCK * 60, 0.1, &mut 2);
+        let dry = delayed(&input);
+        let energy = |xs: &[i16]| xs.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
+        let dry_e = energy(&dry[ALGORITHM_DELAY + BLOCK * 4..]);
+        for level in [NoiseSuppression::Low, NoiseSuppression::Medium, NoiseSuppression::High] {
             let out = run(level, &input);
-            let w = level.wet();
-            // Block 0 is the model's dry warm-up, block 1 ramps from 0; from block 2 on it's steady.
-            for i in BLOCK * 2..out.len() {
-                let dry = input[i - BLOCK] * SCALE;
-                let want = dry + (wet[i] - dry) * w;
-                assert!(
-                    (out[i] as f32 - want).abs() <= 2.0,
-                    "{level:?} sample {i}: {} vs {want}",
-                    out[i]
-                );
-            }
+            // Same length and still aligned: the first 30 ms are silence, nothing shifts.
+            assert_eq!(out.len(), input.len());
+            assert!(out[..ALGORITHM_DELAY].iter().all(|&s| s == 0), "{level:?}");
+            // White noise has no speech to keep; the model must reduce it.
+            let wet_e = energy(&out[ALGORITHM_DELAY + BLOCK * 4..]);
+            assert!(wet_e < dry_e * 0.9, "{level:?}: noise energy {wet_e} vs dry {dry_e}");
         }
     }
 
