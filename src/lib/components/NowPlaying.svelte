@@ -42,7 +42,19 @@
 <section class="card">
   <div>
     <h2 class="card-title">{t("nowPlayingTitle")}</h2>
-    <p class="card-sub">{store.input === "playlist" && store.settings.send_track_titles ? t("nowPlayingAuto") : t("nowPlayingSub")}</p>
+    <p class="card-sub">{store.settings.send_track_titles ? t("nowPlayingAuto") : t("nowPlayingSub")}</p>
+  </div>
+  <div class="segmented" role="group" aria-label={t("nowPlayingModeLabel")}>
+    <button
+      type="button"
+      aria-pressed={!store.settings.send_track_titles}
+      onclick={() => store.saveSettings({ send_track_titles: false })}>{t("nowPlayingModeManual")}</button
+    >
+    <button
+      type="button"
+      aria-pressed={store.settings.send_track_titles}
+      onclick={() => store.saveSettings({ send_track_titles: true })}>{t("nowPlayingModeAuto")}</button
+    >
   </div>
   <form class="row" onsubmit={submit}>
     <input
