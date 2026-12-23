@@ -68,7 +68,13 @@ npm run test:i18n
 ```
 Asserts 100% key parity between English and Indonesian dictionaries with no empty translations.
 
-### 3. Verify Frontend Typecheck & Build
+### 3. Frontend Unit Tests
+```bash
+npm test
+```
+Vitest runs the store logic in `src/**/*.test.ts` (server selection, settings reload on failed save).
+
+### 4. Verify Frontend Typecheck & Build
 ```bash
 npm run check
 npm run build

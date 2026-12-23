@@ -50,6 +50,7 @@ Generated: `src-tauri/gen/schemas/`, `dist/`, `target/`, `src-tauri/target/`, `n
 ```bash
 cargo test --workspace          # all Rust tests (core + LAME + desktop), Linux and Windows
 npm run test:i18n               # en/id key parity, no empty strings
+npm test                        # vitest: store logic (src/**/*.test.ts)
 npm run check                   # svelte-check + tsc
 npm run build                   # Vite production bundle -> dist/
 npm run tauri dev               # run the app (needs LAME .so on Linux, see below)
@@ -69,7 +70,7 @@ git push origin HEAD v2.6       # tag push starts .github/workflows/release.yml
 
 Versions are `major.minor` (stored as `major.minor.0`). Release workflow rejects a tag that does not match `tauri.conf.json`. Store build is `workflow_dispatch` only (`tauri.store.conf.json`, perMachine NSIS, no updater signature).
 
-Run all checks before claiming done: `cargo test --workspace && npm run test:i18n && npm run check && npm run build`.
+Run all checks before claiming done: `cargo test --workspace && npm run test:i18n && npm test && npm run check && npm run build`.
 
 ## Environment-gated tests
 

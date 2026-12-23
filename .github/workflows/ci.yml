@@ -52,6 +52,9 @@ jobs:
       - name: Verify i18n Key Parity (en / id)
         run: npm run test:i18n
 
+      - name: Frontend Unit Tests
+        run: npm test
+
       - name: Svelte Check
         run: npm run check
 
