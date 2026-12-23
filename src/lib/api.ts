@@ -31,8 +31,8 @@ export const api = {
   getStatus: (): Promise<AppStatus> => invoke("get_status"),
 
   // Broadcast. Resolves to a non-fatal warning (e.g. auto-record failed) or null.
-  startStream: (profileId: number | null): Promise<string | null> =>
-    invoke("start_stream", { profileId }),
+  startStream: (profileIds: number[] | null): Promise<string | null> =>
+    invoke("start_stream", { profileIds }),
   stopStream: (): Promise<void> => invoke("stop_stream"),
   /** true = sent live (the server's real verdict arrives later via onTitleAck), false = queued until on air */
   updateNowPlaying: (title: string): Promise<boolean> => invoke("update_now_playing", { title }),

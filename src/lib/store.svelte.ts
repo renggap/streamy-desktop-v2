@@ -43,7 +43,7 @@ export interface Toast {
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
-  selected_profile_id: null,
+  selected_profile_ids: [],
   mic_gain: 1,
   input_device_name: null,
   recordings_folder: null,
@@ -84,6 +84,7 @@ const IDLE_STATUS: AppStatus = {
     recording_bytes: 0,
     recording_secs: 0,
     now_playing: null,
+    servers: [],
   },
   recording: { active: false, with_stream: false, path: null, secs: 0, bytes: 0, error: null },
   mic_test: false,
@@ -149,9 +150,12 @@ class AppStore {
   #unlisten: Array<() => void> = [];
   #lastStreamType = "Idle";
 
-  selectedProfile = $derived(
-    this.profiles.find((p) => p.id === this.settings.selected_profile_id) ?? null,
+  /** Every server that goes out together, in selection order. */
+  selectedProfiles = $derived(
+    this.settings.selected_profile_ids.map((id) => this.profiles.find((p) => p.id === id) ?? null).filter((p) => p !== null),
   );
+  /** The first selection sets the audio format; shown in the hero. */
+  primaryProfile = $derived(this.selectedProfiles[0] ?? null);
   streamType = $derived(this.status.stream.type);
   isStreaming = $derived(this.streamType !== "Idle" && this.streamType !== "Error");
   isRecording = $derived(this.status.recording.active);
@@ -212,7 +216,7 @@ class AppStore {
     setLanguage(this.settings.language);
 
     // Single existing server: select it so "Go live" just works.
-    if (this.settings.selected_profile_id == null && this.profiles.length > 0) {
+    if (this.settings.selected_profile_ids.length === 0 && this.profiles.length > 0) {
       void this.selectProfile(this.profiles[0].id);
     }
 
@@ -298,7 +302,7 @@ class AppStore {
     this.pending = "start";
     this.errorDismissed = false;
     try {
-      const warning = await api.startStream(this.settings.selected_profile_id);
+      const warning = await api.startStream(this.settings.selected_profile_ids);
       if (warning) {
         const f = friendlyError(warning);
         this.toast("error", t("toastAutoRecordFailed", { error: f.message }), f.detail);
@@ -553,8 +557,16 @@ class AppStore {
     }
   }
 
-  async selectProfile(id: number | null) {
-    await this.saveSettings({ selected_profile_id: id }, true);
+  /** Toggle one server in the broadcast set (what goes out on "Go live"). */
+  async toggleProfile(id: number) {
+    const cur = this.settings.selected_profile_ids;
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    await this.saveSettings({ selected_profile_ids: next }, true);
+  }
+
+  /** Replace the whole selection (used for the single-server shortcuts). */
+  async selectProfile(id: number) {
+    await this.saveSettings({ selected_profile_ids: [id] }, true);
   }
 
   async reloadProfiles() {

@@ -55,6 +55,16 @@ export interface StreamStats {
   recording_bytes: number;
   recording_secs: number;
   now_playing: string | null;
+  /** One entry per server going out, in selection order. */
+  servers: ServerStats[];
+}
+
+export interface ServerStats {
+  id: number;
+  name: string;
+  state: StreamState;
+  bytes_sent: number;
+  dropped_frames: number;
 }
 
 export interface RecordingStatus {
@@ -120,7 +130,7 @@ export interface AppStatus {
 }
 
 export interface AppSettings {
-  selected_profile_id: number | null;
+  selected_profile_ids: number[];
   mic_gain: number;
   input_device_name: string | null;
   recordings_folder: string | null;

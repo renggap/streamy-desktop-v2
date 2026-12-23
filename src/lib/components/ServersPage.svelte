@@ -40,7 +40,15 @@
     await store.clearProfiles();
   }
 
-  const selectedId = $derived(store.settings.selected_profile_id);
+  const selectedIds = $derived(new Set(store.settings.selected_profile_ids));
+  // Live per-server verdicts while on air (1 s poll), keyed by profile id.
+  const serverStates = $derived(
+    new Map(store.status.stats.servers.map((s) => [s.id, s.state])),
+  );
+
+  function toggle(p: Profile) {
+    void store.toggleProfile(p.id);
+  }
 </script>
 
 {#if editing}
@@ -69,7 +77,7 @@
     <div class="card-head">
       <div>
         <h2 class="card-title">{t("serversTitle")}</h2>
-        <p class="card-sub">{t("serversSub")}</p>
+        <p class="card-sub">{t("serversSubMulti")}</p>
       </div>
       <button class="btn btn-dark" onclick={() => (editing = emptyProfile())}><Icon name="plus" />{t("btnNewServer")}</button>
     </div>
@@ -83,15 +91,36 @@
 
     <ul class="grid gap-3 xl:grid-cols-2">
       {#each store.profiles as p (p.id)}
-        {@const inUse = p.id === selectedId}
+        {@const inUse = selectedIds.has(p.id)}
+        {@const srv = serverStates.get(p.id)}
+        {@const liveNow = store.isStreaming && srv?.type === "Live"}
+        {@const failed = store.isStreaming && srv?.type === "Error"}
+        {@const trying = store.isStreaming && (srv?.type === "Connecting" || srv?.type === "Reconnecting")}
         <li class="flex flex-wrap items-center gap-3 rounded-2xl border p-4 {inUse ? 'border-gray-900 ring-1 ring-gray-900' : 'border-gray-200'}">
-          <span class="grid size-10 flex-none place-items-center rounded-xl {inUse ? 'bg-lime-400 text-gray-900' : 'bg-gray-100 text-gray-500'}">
-            <Icon name="server" />
-          </span>
+          <label class="flex flex-none cursor-pointer items-center gap-2" title={t("serversSelectHint")}>
+            <input
+              type="checkbox"
+              class="size-5 cursor-pointer accent-gray-900"
+              checked={inUse}
+              onchange={() => toggle(p)}
+              disabled={store.isStreaming}
+              aria-label={t("serversSelectOne", { name: p.name })}
+            />
+            <span class="grid size-10 flex-none place-items-center rounded-xl {inUse ? 'bg-lime-400 text-gray-900' : 'bg-gray-100 text-gray-500'}">
+              <Icon name="server" />
+            </span>
+          </label>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
               <strong class="truncate font-semibold">{p.name}</strong>
               <span class="badge bg-gray-100 text-gray-600">{p.mode === "DJ" ? (p.dj_protocol === "ICECAST" ? "AzuraCast DJ" : "DJ") : "Source"}</span>
+              {#if liveNow}
+                <span class="badge bg-red-600 text-white"><span class="pulse-dot"></span>{t("statusLive")}</span>
+              {:else if failed}
+                <span class="badge bg-red-50 text-red-700" title={srv.payload.reason}>{t("serversStatusFailed")}</span>
+              {:else if trying}
+                <span class="badge bg-amber-400/15 text-amber-700"><span class="spinner size-3"></span>{srv.type === "Reconnecting" ? t("statusReconnecting", { attempt: srv.payload.attempt }) : t("statusConnecting")}</span>
+              {/if}
             </div>
             <div class="truncate font-mono text-xs text-gray-500">
               {p.host}:{p.mode === "DJ" && p.dj_port ? p.dj_port : p.port} · {p.bitrate_kbps} kbps

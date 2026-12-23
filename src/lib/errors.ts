@@ -16,6 +16,7 @@ const RULES: Array<[RegExp, TranslationKey]> = [
   [/^profile_port_invalid$/, "errPortInvalid"],
   [/^profile_bitrate_invalid$/, "errBitrateInvalid"],
   [/^profile_samplerate_invalid$/, "errSampleRateInvalid"],
+  [/^audio_config_mismatch/, "errAudioConfigMismatch"],
   [/^autostart_failed/, "errAutostart"],
   [/^playlist_empty$/, "errPlaylistEmpty"],
   [/^mic_unavailable$/, "errMicUnavailable"],

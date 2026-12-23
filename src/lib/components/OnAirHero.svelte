@@ -9,14 +9,15 @@
 
   const stream = $derived(store.status.stream);
   const stats = $derived(store.status.stats);
-  const profile = $derived(store.selectedProfile);
+  const profile = $derived(store.primaryProfile);
+  const serverCount = $derived(store.selectedProfiles.length);
   const live = $derived(stream.type === "Live");
   const busy = $derived(stream.type === "Connecting" || stream.type === "Reconnecting");
   const error = $derived(
     stream.type === "Error" && !store.errorDismissed ? friendlyError(stream.payload.reason) : null,
   );
   const quality = $derived(
-    profile
+    profile && serverCount > 0
       ? t("qualityValue", {
           bitrate: profile.bitrate_kbps,
           rate: (profile.sample_rate_hz / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }),
@@ -25,10 +26,14 @@
       : "—",
   );
 
-  function onselect(e: Event) {
-    const v = (e.currentTarget as HTMLSelectElement).value;
-    void store.selectProfile(v ? Number(v) : null);
-  }
+  // The hero summarises the selection; ticking servers lives on the Servers page.
+  const selectionLabel = $derived(
+    serverCount === 0
+      ? "—"
+      : serverCount === 1
+        ? profile?.name ?? ""
+        : t("serversSelectedCount", { count: serverCount, name: profile?.name ?? "" }),
+  );
 </script>
 
 <section
@@ -75,24 +80,14 @@
         <label class="flex flex-col gap-1.5">
           <span class="text-xs font-medium text-gray-400">{t("profileLabel")}</span>
           <div class="flex gap-2">
-            <select
-              class="min-h-10 w-full min-w-0 rounded-xl border border-gray-700 bg-gray-800 px-3 text-sm text-white focus:border-lime-400 focus:outline-none disabled:opacity-60"
-              value={profile?.id ?? ""}
-              onchange={onselect}
-              disabled={store.isStreaming}
-            >
-              {#if !profile}<option value="">—</option>{/if}
-              {#each store.profiles as p (p.id)}
-                <option value={p.id}>{p.name}</option>
-              {/each}
-            </select>
             <button
-              class="grid size-10 flex-none cursor-pointer place-items-center rounded-xl border border-gray-700 text-gray-300 hover:bg-gray-800 hover:text-white"
+              class="flex min-h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-xl border border-gray-700 bg-gray-800 px-3 text-left text-sm text-white hover:border-gray-500 disabled:opacity-60"
               onclick={onservers}
+              disabled={store.isStreaming}
               title={t("btnManageServers")}
-              aria-label={t("btnManageServers")}
             >
-              <Icon name="server" />
+              <span class="truncate">{selectionLabel}</span>
+              <Icon name="chevron-down" size={14} />
             </button>
           </div>
         </label>
@@ -102,7 +97,7 @@
             {busy ? t("btnCancel") : t("btnStop")}
           </button>
         {:else}
-          <button class="btn btn-primary btn-lg w-full" onclick={() => store.startStream()} disabled={!profile || store.pending !== null}>
+          <button class="btn btn-primary btn-lg w-full" onclick={() => store.startStream()} disabled={serverCount === 0 || store.pending !== null}>
             {#if store.pending === "start"}<span class="spinner"></span>{:else}<Icon name="radio" size={20} />{/if}
             {t("btnGoLive")}
           </button>
@@ -130,7 +125,7 @@
             </details>
           {/if}
           <div class="mt-2 flex gap-2">
-            <button class="btn btn-sm btn-primary" onclick={() => store.startStream()} disabled={!profile || store.pending !== null}>
+            <button class="btn btn-sm btn-primary" onclick={() => store.startStream()} disabled={serverCount === 0 || store.pending !== null}>
               <Icon name="refresh" size={14} />{t("btnRetry")}
             </button>
             <button class="btn btn-sm border-transparent bg-transparent text-red-100 shadow-none hover:!bg-red-500/20" onclick={() => (store.errorDismissed = true)}>
@@ -145,7 +140,7 @@
       {#each [
         { label: t("statSent"), value: formatBytes(stats.bytes_sent), mono: true },
         { label: t("statQuality"), value: quality, mono: false },
-        { label: t("statServer"), value: profile ? `${profile.host}:${profile.mode === "DJ" && profile.dj_port ? profile.dj_port : profile.port}` : "—", mono: true },
+        { label: t("statServer"), value: serverCount > 1 ? t("serversSelectedCount", { count: serverCount, name: profile ? profile.host : "" }) : profile ? `${profile.host}:${profile.mode === "DJ" && profile.dj_port ? profile.dj_port : profile.port}` : "—", mono: true },
       ] as stat}
         <div class="min-w-0 rounded-xl bg-gray-800/80 px-4 py-3">
           <dt class="text-[11px] font-medium text-gray-400">{stat.label}</dt>
