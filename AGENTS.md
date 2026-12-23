@@ -18,7 +18,7 @@ crates/streamy-core/        platform-neutral core (Linux + Windows)
   src/net/                  uvox (Ultravox 2.1), icecast, shoutcast_v1, fallback, transport, client
   src/audio/                source trait, pipeline, resample (rubato), sink (MP3 direct/encode),
                             decoder (symphonia), player, switch (mic<->playlist), denoise (RNNoise)
-  src/session/              stream_session (lifecycle, reconnect, title ack), record_session
+  src/session/              stream_session (lifecycle, reconnect, title ack, N destinations), record_session
   tests/                    golden vectors, mock servers, session/transport lifecycle, env-gated live test
 crates/streamy-lame/        vendored LAME 4.0 (encoder-only subset) + safe Rust FFI wrapper
 src-tauri/                  Windows shell: audio_cpal (WASAPI in), audio_out (speaker monitor),
@@ -78,7 +78,7 @@ Run all checks before claiming done: `cargo test --workspace && npm run test:i18
 ## Conventions
 
 - **Rust:** `parking_lot::Mutex` over std, `thiserror` for error enums, `tracing` for logs. Tauri commands return `Result<T, String>`; the frontend maps error text in `src/lib/errors.ts` (first regex wins, bare `snake_case` codes hide the detail). Add a new code to both `commands.rs` and `RULES` in `errors.ts`.
-- **Sessions:** `stream_session.rs` owns lifecycle (`Profile -> AudioPipeline -> StreamTransport -> SourceClient`), backoff ladder from `core/backoff.rs`, 250 ms level-drop throttle, generation counter on every start. `record_session.rs` reuses the same pipeline fan-out.
+- **Sessions:** `stream_session.rs` owns lifecycle (`Profile -> AudioPipeline -> [StreamTransport -> SourceClient; one per selected server]`), backoff ladder from `core/backoff.rs`, 250 ms level-drop throttle, generation counter on every start. All selected servers share one encoder; the first profile's clamped `AudioConfig` is the format and any server whose clamped config differs is refused with `audio_config_mismatch` before anything connects. Aggregate `StreamState` is best-of across destinations (any Live wins; Error only when all failed); per-server bytes/state live in `StreamStats.servers`. `record_session.rs` reuses the same pipeline fan-out.
 - **Tests:** unit tests inline with `#[cfg(test)]`; integration tests in `crates/streamy-core/tests/`. Protocol tests compare byte vectors. Mock servers bind ephemeral ports and must tolerate Windows RST races (see `v1_client_tests.rs` for the listener-rebind pattern).
 - **Frontend:** Svelte 5 runes (`$state`, `$derived`), no stores from `svelte/store`. Single app store in `store.svelte.ts`; components read from it, do not duplicate state. UI text via `t("key")`, never hardcoded English. Tailwind v4 utility classes, JokoUI-style light theme with dark accent.
 - **Commits:** imperative, lowercase, scoped prefix (`Playlist: ...`, `release: v2.5`, `fix(ci): ...`). One concern per commit.
@@ -90,4 +90,4 @@ Run all checks before claiming done: `cargo test --workspace && npm run test:i18
 
 ## Manual QA
 
-Full Windows matrix is in `README.md` (17 cases: mic, DNAS2, AzuraCast DJ, now playing, reconnect, record, tray, sleep, credentials, language, playlist, source switch, no mic, noise suppression, recording quality, auto-update). Touching streaming, recording, or UI flows means walking the relevant rows.
+Full Windows matrix is in `README.md` (18 cases: mic, DNAS2, AzuraCast DJ, now playing, reconnect, record, tray, sleep, credentials, language, playlist, source switch, no mic, noise suppression, recording quality, auto-update, multi-server). Touching streaming, recording, or UI flows means walking the relevant rows.

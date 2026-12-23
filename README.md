@@ -123,6 +123,7 @@ In compliance with the GNU LGPL v2.1 for LAME MP3 Encoder:
 | **15. Noise suppression** | Run a fan near the mic, Test mic, switch Noise suppression Off → Low → Medium → High (also while live). | Fan noise drops at each step without clicks or dropouts; speech stays clear; the playlist is never processed. |
 | **16. Recording quality** | Set 320 kbps Stereo, go live on a 64 kbps mono server, Record. Then set it to match the server and record again. | First file is 320 kbps stereo 44.1 kHz; the second is the broadcast's own frames (64 kbps mono). Standalone recordings use the setting too. |
 | **17. Auto-update** | Install an older release, publish a newer tag, launch and leave the app idle. | Sidebar shows "Downloading v… · n%", then "Updating to v…"; the app closes and reopens on the new version with settings, servers and playlist intact. While on air it waits ("v… ready"). |
+| **18. Multi-server** | On Servers, tick two servers with the same bitrate/channels/sample rate, Go live. Then tick a third with a different bitrate. | Both go On air together with one encoder; the Servers page shows a Live badge per server. The mismatched third is refused up front ("audio settings differ") and nothing connects. Stop one server while live: that badge turns Failed, the broadcast stays On air on the other. |
 
 ---
 
