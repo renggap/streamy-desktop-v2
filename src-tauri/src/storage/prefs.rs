@@ -20,6 +20,23 @@ pub struct SavedTitle {
     pub pinned: bool,
 }
 
+/// `selected_profile_ids` was a single number before multi-server broadcast.
+fn deserialize_profile_ids<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<i64>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Many(Vec<i64>),
+        One(i64),
+    }
+    Ok(match Option::<Item>::deserialize(d)? {
+        Some(Item::Many(v)) => v,
+        Some(Item::One(id)) => vec![id],
+        None => Vec::new(),
+    })
+}
+
 /// Accepts the pre-2.5 plain-string form so old settings files keep loading.
 fn deserialize_saved_titles<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -48,7 +65,11 @@ fn deserialize_saved_titles<'de, D: serde::Deserializer<'de>>(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-    pub selected_profile_id: Option<i64>,
+    /// Servers that go live together, in selection order. The first one sets
+    /// the audio format every server must match (see StreamSession::start).
+    /// Accepts the pre-2.6 single `selected_profile_id` number on load.
+    #[serde(alias = "selected_profile_id", deserialize_with = "deserialize_profile_ids")]
+    pub selected_profile_ids: Vec<i64>,
     pub mic_gain: f32,
     pub input_device_name: Option<String>,
     pub recordings_folder: Option<String>,
@@ -79,7 +100,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            selected_profile_id: None,
+            selected_profile_ids: Vec::new(),
             mic_gain: 1.0,
             input_device_name: None,
             recordings_folder: None,
@@ -240,14 +261,22 @@ mod tests {
 
         settings.mic_gain = 1.45;
         settings.language = "id".into();
-        settings.selected_profile_id = Some(42);
+        settings.selected_profile_ids = vec![42, 7];
 
         storage.save(&settings).unwrap();
 
         let loaded = storage.load();
         assert_eq!(loaded.mic_gain, 1.45);
         assert_eq!(loaded.language, "id");
-        assert_eq!(loaded.selected_profile_id, Some(42));
+        assert_eq!(loaded.selected_profile_ids, vec![42, 7]);
+    }
+
+    #[test]
+    fn pre_2_6_single_selected_profile_migrates_to_list() {
+        let tmp = NamedTempFile::new().unwrap();
+        std::fs::write(tmp.path(), br#"{"selected_profile_id": 42, "mic_gain": 1.0}"#).unwrap();
+        let loaded = SettingsStorage::new(&tmp.path().to_path_buf()).load();
+        assert_eq!(loaded.selected_profile_ids, vec![42]);
     }
 
     #[test]

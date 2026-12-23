@@ -386,24 +386,18 @@ impl AppState {
 
     /// Start broadcasting. Returns a non-fatal warning (e.g. the automatic
     /// recording could not be started) for the UI to show.
-    pub fn start_stream(&self, profile_id: Option<i64>) -> Result<Option<String>, String> {
-        let settings = self.prefs.lock().load();
-        let id = profile_id
-            .or(settings.selected_profile_id)
-            .ok_or_else(|| "no_profile".to_string())?;
-        let profile = self
-            .db
-            .lock()
-            .get(id)
-            .map_err(|e| format!("Database error: {e}"))?
-            .ok_or_else(|| "profile_missing".to_string())?;
-
+    /// Resolve one stored server into everything the core needs to connect.
+    fn stream_profile(
+        &self,
+        profile: ProfileRecord,
+        auto_reconnect: bool,
+    ) -> Result<StreamProfile, String> {
+        let id = profile.id;
         let mode = BroadcastMode::parse(&profile.mode);
         let dj_protocol = DjProtocol::parse(&profile.dj_protocol);
         let password = resolve_secret(Some(&profile.password), || secrets::get_password(id));
-        let dj_password = resolve_secret(profile.dj_password.as_deref(), || {
-            secrets::get_dj_password(id)
-        });
+        let dj_password =
+            resolve_secret(profile.dj_password.as_deref(), || secrets::get_dj_password(id));
 
         let needs_password = match mode {
             BroadcastMode::SOURCE => password.is_none(),
@@ -413,7 +407,7 @@ impl AppState {
             return Err("password_missing".into());
         }
 
-        let stream_prof = StreamProfile {
+        Ok(StreamProfile {
             id: profile.id,
             name: profile.name,
             host: profile.host,
@@ -435,19 +429,45 @@ impl AppState {
             genre: profile.genre,
             station_url: profile.station_url,
             public: profile.is_public,
-            auto_reconnect: settings.auto_reconnect,
+            auto_reconnect,
+        })
+    }
+
+    /// Go live on every selected server. `profile_ids` overrides the saved
+    /// selection (tray / quick actions); otherwise the Servers page choice is used.
+    pub fn start_stream(&self, profile_ids: Option<Vec<i64>>) -> Result<Option<String>, String> {
+        let settings = self.prefs.lock().load();
+        let ids: Vec<i64> = profile_ids
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| settings.selected_profile_ids.clone());
+        if ids.is_empty() {
+            return Err("no_profile".into());
+        }
+
+        let stream_profiles: Vec<StreamProfile> = {
+            let db = self.db.lock();
+            ids.iter()
+                .map(|&id| {
+                    let rec = db
+                        .get(id)
+                        .map_err(|e| format!("Database error: {e}"))?
+                        .ok_or_else(|| "profile_missing".to_string())?;
+                    self.stream_profile(rec, settings.auto_reconnect)
+                })
+                .collect::<Result<_, _>>()?
         };
 
-        // The meter now follows the broadcast pipeline.
+        // The meter now follows the broadcast pipeline. The first server sets
+        // the audio format; every other server must match (StreamSession enforces it).
         self.stop_mic_test();
 
         let audio_source = self.switch_source(
             settings.input_device_name.clone(),
-            stream_prof.sample_rate_hz,
-            stream_prof.mono,
+            stream_profiles[0].sample_rate_hz,
+            stream_profiles[0].mono,
         );
         self.stream_session
-            .start(stream_prof, audio_source, self.level_feed())?;
+            .start(stream_profiles, audio_source, self.level_feed())?;
 
         if self.input.kind() == InputKind::Playlist
             && self.player.status().state == PlayState::Playing
@@ -457,11 +477,11 @@ impl AppState {
             }
         }
 
-        if settings.selected_profile_id != Some(id) {
+        if settings.selected_profile_ids != ids {
             let _ = self
                 .prefs
                 .lock()
-                .update(|s| s.selected_profile_id = Some(id));
+                .update(|s| s.selected_profile_ids = ids);
         }
 
         // Standalone recorder already running: don't record twice.
@@ -561,10 +581,10 @@ pub async fn get_status(state: State<'_, AppState>) -> Result<AppStatus, String>
 #[tauri::command]
 pub async fn start_stream(
     state: State<'_, AppState>,
-    profile_id: Option<i64>,
+    profile_ids: Option<Vec<i64>>,
 ) -> Result<Option<String>, String> {
     let st = state.inner().clone();
-    blocking(move || st.start_stream(profile_id)).await
+    blocking(move || st.start_stream(profile_ids)).await
 }
 
 #[tauri::command]
@@ -886,8 +906,8 @@ fn save_profile_blocking(st: &AppState, profile: ProfileRecord) -> Result<i64, S
 
     // First profile becomes the selected one.
     let _ = st.prefs.lock().update(|s| {
-        if s.selected_profile_id.is_none() {
-            s.selected_profile_id = Some(id);
+        if s.selected_profile_ids.is_empty() {
+            s.selected_profile_ids = vec![id];
         }
     });
     Ok(id)
@@ -903,9 +923,7 @@ pub async fn delete_profile(state: State<'_, AppState>, id: i64) -> Result<(), S
             .delete(id)
             .map_err(|e| format!("Failed to delete profile: {e}"))?;
         let _ = st.prefs.lock().update(|s| {
-            if s.selected_profile_id == Some(id) {
-                s.selected_profile_id = None;
-            }
+            s.selected_profile_ids.retain(|&x| x != id);
         });
         Ok(())
     })
@@ -929,7 +947,7 @@ pub async fn clear_all_profiles(state: State<'_, AppState>) -> Result<(), String
             .lock()
             .clear()
             .map_err(|e| format!("Failed to clear profiles: {e}"))?;
-        let _ = st.prefs.lock().update(|s| s.selected_profile_id = None);
+        let _ = st.prefs.lock().update(|s| s.selected_profile_ids.clear());
         Ok(())
     })
     .await
