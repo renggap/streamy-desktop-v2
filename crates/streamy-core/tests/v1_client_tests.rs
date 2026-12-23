@@ -1402,7 +1402,10 @@ fn fallback_stays_sticky_on_its_protocol_across_a_real_drop() {
     let src = thread::spawn(move || {
         source.set_nonblocking(true).unwrap();
         let mut served = 0;
-        while served < 2 {
+        // Never drop `source` while the test may still dial: on Windows the
+        // reconnect can land after the second login finished, and a closed
+        // listener surfaces as ConnectionRefused instead of proving stickiness.
+        loop {
             let Ok((mut s, _)) = source.accept() else {
                 thread::sleep(Duration::from_millis(5));
                 continue;
@@ -1424,14 +1427,13 @@ fn fallback_stays_sticky_on_its_protocol_across_a_real_drop() {
             let mut audio = [0u8; 64];
             let _ = s.read(&mut audio);
             served += 1;
-            // First connection ends here (drop). Second stays open till the
+            // First connection ends here (drop). Later ones stay open till the
             // test ends: park on the socket until the client goes away, so the
             // test's post-reconnect send never races a server-side close.
-            if served == 2 {
+            if served >= 2 {
                 let _ = s.set_read_timeout(None);
                 let mut sink = [0u8; 64];
                 while s.read(&mut sink).map(|n| n > 0).unwrap_or(false) {}
-                break;
             }
         }
     });
