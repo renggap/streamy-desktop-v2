@@ -334,20 +334,34 @@ fn fallback_v1_refused_then_uvox_wins_the_chain() {
     let v1_addr = v1port.local_addr().unwrap();
     let uvox_addr = uvoxport.local_addr().unwrap();
 
-    let v1_thread = thread::spawn(move || {
-        let (mut s, _) = v1port.accept().expect("v1 accept");
+    let v1_thread = thread::spawn(move || loop {
+        // Stray dials from other tests land here without a login (Windows
+        // sequential ephemeral ports): ignore, never exit on a count.
+        let Ok((mut s, _)) = v1port.accept() else {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        };
         s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let _ = read_line_crude(&mut s);
-        s.write_all(b"invalid password\r\n").unwrap();
+        if !read_line_crude(&mut s).contains("dj") {
+            continue;
+        }
+        let _ = s.write_all(b"invalid password\r\n");
+        return;
     });
 
     // Minimal Ultravox server: ACK every message until standby completes, then read one data frame.
-    let uvox_thread = thread::spawn(move || {
-        let (mut s, _) = uvoxport.accept().expect("uvox accept");
+    let uvox_thread = thread::spawn(move || loop {
+        let Ok((mut s, _)) = uvoxport.accept() else {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        };
         s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        // A stray dial closes before a full Ultravox header: drop it, keep listening.
+        let mut hdr = [0u8; 6];
+        if s.read_exact(&mut hdr).is_err() {
+            continue;
+        }
         loop {
-            let mut hdr = [0u8; 6];
-            s.read_exact(&mut hdr).expect("uvox hdr");
             let len = ((hdr[4] as usize) << 8) | hdr[5] as usize;
             let mut p = vec![0u8; len];
             s.read_exact(&mut p).expect("uvox payload");
@@ -362,12 +376,15 @@ fn fallback_v1_refused_then_uvox_wins_the_chain() {
             if (cls, msg_type) == (1, 0x004) {
                 break; // standby ACKed: handshake done, data may follow
             }
+            hdr = [0u8; 6];
+            s.read_exact(&mut hdr).expect("uvox hdr");
         }
         let mut hdr = [0u8; 6];
         s.read_exact(&mut hdr).expect("data hdr");
         let len = ((hdr[4] as usize) << 8) | hdr[5] as usize;
         let mut p = vec![0u8; len + 1];
         s.read_exact(&mut p).expect("data payload+trailer");
+        return;
     });
 
     let v1 = Box::new(ShoutcastV1Client::new(
@@ -1208,23 +1225,35 @@ fn icecast_title_verdict_true_on_2xx_false_on_401() {
     let acks2 = acks.clone();
 
     let srv = thread::spawn(move || {
-        // 1) source handshake
-        let (mut s, _) = listener.accept().expect("source accept");
-        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let mut req = Vec::new();
-        let mut b = [0u8; 1];
-        while s.read_exact(&mut b).is_ok() {
-            req.push(b[0]);
-            if req.ends_with(b"\r\n\r\n") {
-                break;
+        let mut served = 0;
+        // 1) source handshake. Stray dials from other tests (Windows sequential
+        //    ephemeral ports) arrive without a SOURCE request: ignore them.
+        let mut s = loop {
+            let Ok((s, _)) = listener.accept() else {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let mut s = s;
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut req = Vec::new();
+            let mut b = [0u8; 1];
+            while s.read_exact(&mut b).is_ok() {
+                req.push(b[0]);
+                if req.ends_with(b"\r\n\r\n") {
+                    break;
+                }
             }
-        }
+            if req.starts_with(b"SOURCE ") {
+                break s;
+            }
+        };
         s.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
         s.flush().unwrap();
 
         // 2)+3) metadata GETs — reply BY TITLE, not accept order (two pushes
-        // race their connects).
-        for _ in 0..2 {
+        // race their connects). Only GETs count; stray dials do not.
+        let mut b = [0u8; 1];
+        for _ in 0.. {
             let (mut s, _) = listener.accept().expect("meta accept");
             s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut req = Vec::new();
@@ -1234,6 +1263,9 @@ fn icecast_title_verdict_true_on_2xx_false_on_401() {
                     break;
                 }
             }
+            if !req.starts_with(b"GET ") {
+                continue;
+            }
             let req = String::from_utf8_lossy(&req).to_string();
             if req.contains("song=Good%20Title") {
                 s.write_all(b"HTTP/1.0 200 OK\r\n\r\nok").unwrap();
@@ -1241,6 +1273,10 @@ fn icecast_title_verdict_true_on_2xx_false_on_401() {
                 s.write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\nno").unwrap();
             }
             s.flush().unwrap();
+            served += 1;
+            if served == 2 {
+                break;
+            }
         }
     });
 
