@@ -50,6 +50,7 @@ export const en = {
   // Now playing
   nowPlayingTitle: "Now playing",
   nowPlayingPlaceholder: "e.g. Friday sermon · Ustadz Ahmad",
+  nowPlayingPlaceholderAuto: "Manual title is off while following the playlist",
   btnSendTitle: "Update",
   nowPlayingCurrent: "Listeners see: {title}",
   nowPlayingQueued: "Will be sent when you go live: {title}",
@@ -226,6 +227,7 @@ export const en = {
   toastNoAudioFiles: "No supported audio files were found.",
   toastTrackSkipped: "Skipped “{title}”: it could not be played.",
   errPlaylistEmpty: "The playlist is empty. Add some audio files first.",
+  errTitleFollowPlaylist: "Manual titles are off while following the playlist. Switch to Manual to send your own.",
   errMicUnavailable: "The microphone isn't available in this broadcast. Connect it, then stop and go live again.",
   errTrackMissing: "That track is no longer in the playlist.",
   errUnsupportedFile: "This file type isn't supported or the file is damaged.",

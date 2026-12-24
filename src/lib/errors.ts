@@ -19,6 +19,7 @@ const RULES: Array<[RegExp, TranslationKey]> = [
   [/^audio_config_mismatch/, "errAudioConfigMismatch"],
   [/^autostart_failed/, "errAutostart"],
   [/^playlist_empty$/, "errPlaylistEmpty"],
+  [/^title_follow_playlist$/, "errTitleFollowPlaylist"],
   [/^mic_unavailable$/, "errMicUnavailable"],
   [/^track_missing$/, "errTrackMissing"],
   [/unsupported|no audio track|probe|decode/i, "errUnsupportedFile"],

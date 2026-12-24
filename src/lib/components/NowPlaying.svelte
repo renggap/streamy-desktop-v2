@@ -10,10 +10,12 @@
   const current = $derived(store.status.stats.now_playing);
   const live = $derived(store.streamType === "Live");
   const saved = $derived(store.settings.saved_titles);
+  // Follow-playlist: track titles go out on their own, manual send is off.
+  const auto = $derived(store.settings.send_track_titles);
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!title.trim() || sending) return;
+    if (!title.trim() || sending || auto) return;
     // Title text stays after sending: the user often sends the same title again.
     sending = true;
     await store.sendTitle(title);
@@ -21,6 +23,7 @@
   }
 
   function useSaved(s: SavedTitle) {
+    if (auto) return;
     title = s.text;
     sending = true;
     void store.sendTitle(s.text).finally(() => (sending = false));
@@ -58,13 +61,14 @@
   </div>
   <form class="row" onsubmit={submit}>
     <input
-      class="input grow"
+      class="input grow disabled:opacity-60"
       bind:value={title}
       maxlength="200"
-      placeholder={t("nowPlayingPlaceholder")}
+      placeholder={t(auto ? "nowPlayingPlaceholderAuto" : "nowPlayingPlaceholder")}
       aria-label={t("nowPlayingTitle")}
+      disabled={auto}
     />
-    <button class="btn btn-dark" type="submit" disabled={!title.trim() || sending}>
+    <button class="btn btn-dark" type="submit" disabled={!title.trim() || sending || auto}>
       {#if sending}<span class="spinner"></span>{:else}<Icon name="send" size={14} />{/if}
       {t("btnSendTitle")}
     </button>
@@ -111,7 +115,7 @@
               <button
                 class="min-w-0 flex-1 cursor-pointer truncate py-1 text-left text-[13px] text-gray-800 disabled:opacity-60"
                 onclick={() => useSaved(s)}
-                disabled={sending}
+                disabled={sending || auto}
                 title={t("btnUseTitle")}
               >{s.text}</button>
               <button

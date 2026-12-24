@@ -52,6 +52,7 @@ export const id: Record<TranslationKey, string> = {
   // Now playing
   nowPlayingTitle: "Sedang diputar",
   nowPlayingPlaceholder: "mis. Khutbah Jumat · Ustadz Ahmad",
+  nowPlayingPlaceholderAuto: "Judul manual nonaktif selama mengikuti playlist",
   btnSendTitle: "Perbarui",
   nowPlayingCurrent: "Pendengar melihat: {title}",
   nowPlayingQueued: "Akan dikirim saat mengudara: {title}",
@@ -228,6 +229,7 @@ export const id: Record<TranslationKey, string> = {
   toastNoAudioFiles: "Tidak ditemukan berkas audio yang didukung.",
   toastTrackSkipped: "“{title}” dilewati karena tidak dapat diputar.",
   errPlaylistEmpty: "Playlist masih kosong. Tambahkan berkas audio terlebih dahulu.",
+  errTitleFollowPlaylist: "Judul manual nonaktif selama mengikuti playlist. Ubah ke Manual untuk mengirim judul sendiri.",
   errMicUnavailable: "Mikrofon tidak tersedia di siaran ini. Hubungkan, lalu hentikan dan mulai siaran lagi.",
   errTrackMissing: "Lagu itu sudah tidak ada di playlist.",
   errUnsupportedFile: "Jenis berkas ini tidak didukung atau berkasnya rusak.",

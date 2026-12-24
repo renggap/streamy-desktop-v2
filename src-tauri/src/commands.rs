@@ -603,6 +603,10 @@ pub async fn stop_stream(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn update_now_playing(state: State<'_, AppState>, title: String) -> Result<bool, String> {
     let st = state.inner().clone();
+    // Follow-playlist: the pipeline owns the title, manual pushes are off.
+    if st.prefs.lock().load().send_track_titles {
+        return Err("title_follow_playlist".into());
+    }
     blocking(move || st.stream_session.update_now_playing(&title)).await
 }
 
