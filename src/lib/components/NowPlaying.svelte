@@ -80,14 +80,17 @@
     </p>
   {/if}
 
-  <!-- Saved titles: one click sends; x removes. -->
-  <div class="rounded-xl border border-gray-200 bg-gray-50 p-3">
-    <div class="flex items-center justify-between gap-2">
+  <!-- Saved titles: one click sends; x removes. Collapsed by default (native details). -->
+  <details class="group rounded-xl border border-gray-200 bg-gray-50 p-3">
+    <summary class="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
       <span class="text-xs font-medium text-gray-700">{t("savedTitlesTitle")}</span>
-      <span class="text-[11px] text-gray-400">{saved.length}/10</span>
-    </div>
+      <span class="flex items-center gap-1.5 text-[11px] text-gray-400">
+        {saved.length}/10
+        <Icon name="chevron-down" size={14} class="transition-transform group-open:rotate-180" />
+      </span>
+    </summary>
     {#if saved.length === 0}
-      <p class="hint mt-1">{t("savedTitlesEmpty")}</p>
+      <p class="hint mt-2">{t("savedTitlesEmpty")}</p>
     {:else}
       <ul class="mt-2 flex flex-col gap-1">
         {#each saved as s, i (i)}
@@ -143,5 +146,5 @@
         {/each}
       </ul>
     {/if}
-  </div>
+  </details>
 </section>
