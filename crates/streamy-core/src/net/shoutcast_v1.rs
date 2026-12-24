@@ -39,6 +39,9 @@ pub struct ShoutcastV1Client {
     password: String,
     /// The panel port for out-of-band `admin.cgi` title updates.
     admin_port: u16,
+    /// DNAS v2 stream id. `updinfo` without `sid` touches stream #1 only, so a
+    /// second mount on the same DNAS never saw its title (v1 DNAS has no sid).
+    sid: u32,
 
     stream: Option<TcpStream>,
     abort: AbortHandle,
@@ -56,11 +59,18 @@ impl ShoutcastV1Client {
             user,
             password,
             admin_port,
+            sid: 1,
             stream: None,
             abort: AbortHandle::default(),
             last_title: None,
             title_ack: None,
         }
+    }
+
+    /// Target DNAS v2 stream `sid` in title updates (v1 DNAS ignores it; keep 1).
+    pub fn with_sid(mut self, sid: u32) -> Self {
+        self.sid = sid.max(1);
+        self
     }
 
     /// Pure: the v1 login line — `user:password`, or the bare password when there's no user.
@@ -69,11 +79,22 @@ impl ShoutcastV1Client {
     }
 
     /// Pure: the admin.cgi title-update path; `pass` is the same credential as the login.
+    /// `sid > 1` is appended: DNAS v2 needs it to update anything but stream #1.
     pub fn admin_path(user: &str, password: &str, title: &str) -> String {
+        Self::admin_path_for_sid(user, password, title, 1)
+    }
+
+    pub fn admin_path_for_sid(user: &str, password: &str, title: &str, sid: u32) -> String {
+        let sid_param = if sid > 1 {
+            format!("&sid={sid}")
+        } else {
+            String::new()
+        };
         format!(
-            "/admin.cgi?mode=updinfo&pass={}&song={}",
+            "/admin.cgi?mode=updinfo&pass={}&song={}{}",
             url_encode(&credential(user, password)),
-            url_encode(title)
+            url_encode(title),
+            sid_param
         )
     }
 }
@@ -114,6 +135,7 @@ fn credential(user: &str, password: &str) -> String {
 fn push_title_via_admin(
     host: &str,
     admin_port: u16,
+    sid: u32,
     user: &str,
     password: &str,
     title: &str,
@@ -122,7 +144,7 @@ fn push_title_via_admin(
     let reply = admin_get(
         host,
         admin_port,
-        &ShoutcastV1Client::admin_path(user, password, title),
+        &ShoutcastV1Client::admin_path_for_sid(user, password, title, sid),
         &[],
     );
     let ok = reply.code == 200 && reply.body.to_lowercase().contains("title updated");
@@ -142,6 +164,7 @@ impl SourceClient for ShoutcastV1Client {
             user: self.user.clone(),
             password: self.password.clone(),
             admin_port: self.admin_port,
+            sid: self.sid,
             stream: None,
             abort: AbortHandle::default(),
             last_title: None,
@@ -179,10 +202,19 @@ impl SourceClient for ShoutcastV1Client {
                 if let Some(t) = self.last_title.clone() {
                     let host = self.host.clone();
                     let admin_port = self.admin_port;
+                    let sid = self.sid;
                     let (user, password) = (self.user.clone(), self.password.clone());
                     let ack = self.title_ack.clone();
                     std::thread::spawn(move || {
-                        push_title_via_admin(&host, admin_port, &user, &password, &t, ack.as_ref());
+                        push_title_via_admin(
+                            &host,
+                            admin_port,
+                            sid,
+                            &user,
+                            &password,
+                            &t,
+                            ack.as_ref(),
+                        );
                     });
                 }
                 Ok(())
@@ -214,11 +246,12 @@ impl SourceClient for ShoutcastV1Client {
         if self.stream.is_some() {
             let host = self.host.clone();
             let admin_port = self.admin_port;
+            let sid = self.sid;
             let (user, password) = (self.user.clone(), self.password.clone());
             let ack = self.title_ack.clone();
             let t = safe.clone();
             std::thread::spawn(move || {
-                push_title_via_admin(&host, admin_port, &user, &password, &t, ack.as_ref());
+                push_title_via_admin(&host, admin_port, sid, &user, &password, &t, ack.as_ref());
             });
         }
         Ok(())
@@ -322,6 +355,18 @@ mod tests {
         assert!(p.contains("pass=dj%3Ap%20w"), "got: {p}");
         assert!(p.contains("song=Kajian%20Pagi"), "got: {p}");
         assert!(!p.contains('+'));
+    }
+
+    #[test]
+    fn admin_path_carries_sid_only_for_stream_2_plus() {
+        // v1 DNAS / sc_trans ignore `sid`; keep their request byte-identical.
+        let one = ShoutcastV1Client::admin_path_for_sid("dj", "pw", "A B", 1);
+        assert_eq!(one, ShoutcastV1Client::admin_path("dj", "pw", "A B"));
+        assert!(!one.contains("sid="));
+        // DNAS v2: without `sid` the Weblet updates stream #1 only.
+        let two = ShoutcastV1Client::admin_path_for_sid("dj", "pw", "A B", 2);
+        assert!(two.ends_with("&sid=2"), "got: {two}");
+        assert!(two.contains("song=A%20B&sid=2"), "got: {two}");
     }
 
     #[test]
