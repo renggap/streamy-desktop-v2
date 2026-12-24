@@ -5,8 +5,8 @@
     | "trash" | "folder" | "refresh" | "x" | "check" | "alert" | "info" | "record"
     | "chevron-down" | "arrow-left" | "music" | "send" | "play" | "pause" | "skip-back"
     | "skip-forward" | "repeat" | "list-end" | "volume" | "headphones" | "arrow-up" | "arrow-down"
-    | "file-plus" | "layout" | "upload" | "download" | "pin";
-  let { name, size = 16 }: { name: Name; size?: number } = $props();
+    | "file-plus" | "layout" | "upload" | "download" | "pin" | "heart";
+  let { name, size = 16, class: cls = "" }: { name: Name; size?: number; class?: string } = $props();
   const FILLED = new Set<Name>(["record", "play", "pause", "skip-back", "skip-forward"]);
 
   const paths: Record<Name, string> = {
@@ -45,10 +45,12 @@
     download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3",
     upload: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12",
     pin: "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z",
+    heart: "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z",
   };
 </script>
 
 <svg
+  class={cls}
   width={size}
   height={size}
   viewBox="0 0 24 24"

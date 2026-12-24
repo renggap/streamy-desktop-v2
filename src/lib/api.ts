@@ -83,6 +83,7 @@ export const api = {
   getUpdateStatus: (): Promise<UpdateStatus> => invoke("get_update_status"),
   openLogFolder: (): Promise<void> => invoke("open_log_folder"),
   openRecordingsFolder: (): Promise<void> => invoke("open_recordings_folder"),
+  openExternal: (url: string): Promise<void> => invoke("open_external", { url }),
 
   // Events
   onStreamState: (cb: (s: StreamState) => void): Promise<UnlistenFn> =>

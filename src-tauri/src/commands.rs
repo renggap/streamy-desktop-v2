@@ -1150,19 +1150,36 @@ pub async fn get_app_info(state: State<'_, AppState>) -> Result<AppInfo, String>
     .await
 }
 
+fn opener() -> &'static str {
+    #[cfg(windows)]
+    return "explorer";
+    #[cfg(target_os = "macos")]
+    return "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return "xdg-open";
+}
+
 fn open_path(path: &std::path::Path) -> Result<(), String> {
     let _ = std::fs::create_dir_all(path);
-    #[cfg(windows)]
-    let cmd = "explorer";
-    #[cfg(target_os = "macos")]
-    let cmd = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = "xdg-open";
-    std::process::Command::new(cmd)
+    std::process::Command::new(opener())
         .arg(path)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Cannot open folder: {e}"))
+}
+
+/// Open an https URL in the system browser. Only https: the webview must not
+/// hand arbitrary schemes (file:, custom handlers) to the shell.
+#[tauri::command]
+pub async fn open_external(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("invalid_url".into());
+    }
+    std::process::Command::new(opener())
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Cannot open link: {e}"))
 }
 
 #[tauri::command]

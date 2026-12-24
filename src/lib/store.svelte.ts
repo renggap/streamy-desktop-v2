@@ -624,6 +624,14 @@ class AppStore {
       this.toastError(e);
     }
   }
+
+  async openExternal(url: string) {
+    try {
+      await api.openExternal(url);
+    } catch (e) {
+      this.toastError(e);
+    }
+  }
 }
 
 export const store = new AppStore();

@@ -106,4 +106,12 @@
       <pre class="max-h-52 overflow-auto rounded-xl border border-gray-200 bg-gray-50 p-3 font-mono text-[11px] whitespace-pre-wrap select-text">{lame}</pre>
     {/if}
   </section>
+
+  <section class="card">
+    <h2 class="card-title">{t("sectionSupport")}</h2>
+    <p class="hint">{t("supportBody")}</p>
+    <button class="btn btn-dark w-full" onclick={() => store.openExternal("https://trakteer.id/rengga_putra5/")}>
+      <Icon name="heart" size={14} />{t("btnSupport")}
+    </button>
+  </section>
 </div>

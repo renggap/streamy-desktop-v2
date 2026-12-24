@@ -247,6 +247,7 @@ pub fn run() {
             commands::get_app_info,
             commands::get_update_status,
             commands::open_log_folder,
+            commands::open_external,
             commands::open_recordings_folder,
             commands::set_input_source,
             commands::get_player,
