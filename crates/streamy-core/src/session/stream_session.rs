@@ -172,10 +172,25 @@ pub struct StreamSession {
     recording_since: Mutex<Option<Instant>>,
     /// UI-facing now-playing verdict channel (set at start, per session).
     title_ack: Mutex<TitleAckCallback>,
-    /// The title of the last USER-initiated push. Only its verdict is forwarded
-    /// to the UI (a toast per playlist track or reconnect replay would be spam);
-    /// automatic pushes still reach the server, just silently.
-    user_ack_title: Arc<Mutex<Option<String>>>,
+    /// The last USER-initiated push whose verdict the UI is waiting on. Only
+    /// its verdict is forwarded (a toast per playlist track or reconnect replay
+    /// would be spam); automatic pushes still reach the server, just silently.
+    /// Every live destination answers separately; the UI hears ONE verdict once
+    /// all of them have (or the deadline passes), `ok` only if none refused.
+    pending_verdict: Arc<Mutex<Option<PendingVerdict>>>,
+}
+
+/// How long the UI waits for slow servers' title verdicts before toasting with
+/// what it has (v1 admin pushes can take ~9 s to time out on a dead Weblet).
+const TITLE_VERDICT_DEADLINE: Duration = Duration::from_secs(10);
+
+#[derive(Clone)]
+struct PendingVerdict {
+    title: String,
+    /// Live destinations at push time; acks beyond this are replays, ignored.
+    expected: usize,
+    oks: usize,
+    fails: usize,
 }
 
 impl StreamSession {
@@ -191,7 +206,7 @@ impl StreamSession {
             recording_path: Mutex::new(None),
             recording_since: Mutex::new(None),
             title_ack: Mutex::new(Arc::new(|_| {})),
-            user_ack_title: Arc::new(Mutex::new(None)),
+            pending_verdict: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -532,13 +547,16 @@ impl StreamSession {
                         let ultravox_chain = Box::new(FallbackSourceClient::new(uvox, uvox_alt))
                             as Box<dyn SourceClient>;
                         if dj_port < 65_535 {
-                            let v1 = Box::new(ShoutcastV1Client::new(
-                                profile.host.clone(),
-                                dj_port + 1,
-                                dj_user.clone().unwrap_or_default(),
-                                dj_password,
-                                dj_port, // titles: admin.cgi on the listed (panel) port
-                            )) as Box<dyn SourceClient>;
+                            let v1 = Box::new(
+                                ShoutcastV1Client::new(
+                                    profile.host.clone(),
+                                    dj_port + 1,
+                                    dj_user.clone().unwrap_or_default(),
+                                    dj_password,
+                                    dj_port, // titles: admin.cgi on the listed (panel) port
+                                )
+                                .with_sid(profile.sid.max(1)),
+                            ) as Box<dyn SourceClient>;
                             Box::new(FallbackSourceClient::new(v1, ultravox_chain))
                         } else {
                             ultravox_chain
@@ -562,20 +580,10 @@ impl StreamSession {
             // USER-initiated push's verdict is forwarded to the UI (see
             // [user_ack_title]) so automatic announces and replays stay silent.
             let title_ack_cb = self.title_ack.lock().clone();
-            let user_ack_title = self.user_ack_title.clone();
+            let pending_verdict = self.pending_verdict.clone();
             source.set_title_ack(Arc::new(move |ack| {
-                let is_user_push = {
-                    let mut expected = user_ack_title.lock();
-                    match expected.as_deref() {
-                        Some(t) if t == ack.title => {
-                            *expected = None;
-                            true
-                        }
-                        _ => false,
-                    }
-                };
-                if is_user_push {
-                    title_ack_cb(ack);
+                if let Some(v) = Self::record_verdict(&pending_verdict, &ack) {
+                    title_ack_cb(v);
                 }
             }));
 
@@ -776,9 +784,71 @@ impl StreamSession {
         if title_trimmed.is_empty() {
             return Err("Title is empty".into());
         }
-        *self.user_ack_title.lock() = Some(title_trimmed.to_string());
+        // Clients echo the title back sanitized (control chars stripped, capped),
+        // so compare against the sanitized form, not the raw input.
+        let expected = crate::core::wire_safety::header_value(title_trimmed, usize::MAX);
+        let live = self
+            .active
+            .lock()
+            .as_ref()
+            .map(|a| {
+                a.destinations
+                    .iter()
+                    .filter(|d| matches!(d.state.lock().as_ref(), Some(TransportState::Live)))
+                    .count()
+            })
+            .unwrap_or(0)
+            .max(1);
+        *self.pending_verdict.lock() = Some(PendingVerdict {
+            title: expected,
+            expected: live,
+            oks: 0,
+            fails: 0,
+        });
+        // Slow or dead servers must not hold the toast hostage.
+        let pv = self.pending_verdict.clone();
+        let cb = self.title_ack.lock().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(TITLE_VERDICT_DEADLINE);
+            if let Some(v) = Self::flush_verdict(&pv) {
+                cb(v);
+            }
+        });
         self.push_title(title_trimmed);
         Ok(self.was_live_for_push())
+    }
+
+    /// Count one destination's answer. Returns the aggregate verdict when the
+    /// last expected one is in, else `None`.
+    fn record_verdict(pending: &Mutex<Option<PendingVerdict>>, ack: &TitleAck) -> Option<TitleAck> {
+        let mut p = pending.lock();
+        let v = p.as_mut()?;
+        if v.title != ack.title || v.oks + v.fails >= v.expected {
+            return None; // replay after reconnect, or a late extra: silent
+        }
+        if ack.ok {
+            v.oks += 1;
+        } else {
+            v.fails += 1;
+        }
+        if v.oks + v.fails >= v.expected {
+            let v = p.take()?;
+            Some(TitleAck {
+                title: v.title,
+                ok: v.fails == 0,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Deadline path: report whatever arrived. No answer at all is a failure.
+    fn flush_verdict(pending: &Mutex<Option<PendingVerdict>>) -> Option<TitleAck> {
+        let v = pending.lock().take()?;
+        Some(TitleAck {
+            ok: v.fails == 0 && v.oks >= v.expected,
+            title: v.title,
+        })
     }
 
     /// Set the title WITHOUT a UI verdict: playlist track announcements and
@@ -794,13 +864,13 @@ impl StreamSession {
 
     fn push_title(&self, title: &str) {
         *self.now_playing.title.lock() = Some(title.to_string());
-        // Each destination ships it on its own next frame; a not-yet-live one
-        // picks it up from the shared title at connect time.
+        // Flag EVERY destination, not just the live ones: a title pushed while
+        // one is mid-handshake has no `connect()` replay left (that already ran)
+        // and would otherwise be dropped on the floor. `send_fn` only fires once
+        // the transport is connected, so the flag simply waits its turn.
         if let Some(a) = self.active.lock().as_ref() {
             for d in &a.destinations {
-                if matches!(d.state.lock().as_ref(), Some(TransportState::Live)) {
-                    d.title_pending.store(true, Ordering::SeqCst);
-                }
+                d.title_pending.store(true, Ordering::SeqCst);
             }
         }
     }
@@ -885,7 +955,7 @@ impl StreamSession {
         *self.live_since.lock() = None;
         // The session this pending user-verdict belonged to is gone; a later
         // same-text announce from the next session must not false-toast.
-        *self.user_ack_title.lock() = None;
+        *self.pending_verdict.lock() = None;
 
         // Capture first: the encoder flush enqueues the trailing frame(s) to
         // every transport while their workers are still draining.
@@ -926,5 +996,61 @@ impl Drop for StreamSession {
         if let Some(a) = self.active.lock().take() {
             self.teardown(a);
         }
+    }
+}
+
+#[cfg(test)]
+mod verdict_tests {
+    use super::*;
+
+    fn pending(title: &str, expected: usize) -> Mutex<Option<PendingVerdict>> {
+        Mutex::new(Some(PendingVerdict {
+            title: title.into(),
+            expected,
+            oks: 0,
+            fails: 0,
+        }))
+    }
+    fn ack(title: &str, ok: bool) -> TitleAck {
+        TitleAck {
+            title: title.into(),
+            ok,
+        }
+    }
+
+    #[test]
+    fn one_verdict_after_every_live_server_answers_ok() {
+        let p = pending("T", 2);
+        assert!(StreamSession::record_verdict(&p, &ack("T", true)).is_none());
+        let v = StreamSession::record_verdict(&p, &ack("T", true)).expect("fires on the last");
+        assert!(v.ok);
+        assert!(p.lock().is_none());
+    }
+
+    #[test]
+    fn any_refusal_fails_the_verdict() {
+        let p = pending("T", 2);
+        assert!(StreamSession::record_verdict(&p, &ack("T", false)).is_none());
+        let v = StreamSession::record_verdict(&p, &ack("T", true)).unwrap();
+        assert!(!v.ok);
+    }
+
+    #[test]
+    fn replays_and_other_titles_are_ignored() {
+        let p = pending("T", 1);
+        assert!(StreamSession::record_verdict(&p, &ack("Other", true)).is_none());
+        let _ = StreamSession::record_verdict(&p, &ack("T", true)).unwrap();
+        // Reconnect replay of the same title after the verdict went out: silent.
+        assert!(StreamSession::record_verdict(&p, &ack("T", true)).is_none());
+        assert!(p.lock().is_none());
+    }
+
+    #[test]
+    fn deadline_reports_partial_answers_as_failure() {
+        let p = pending("T", 2);
+        assert!(StreamSession::record_verdict(&p, &ack("T", true)).is_none());
+        let v = StreamSession::flush_verdict(&p).unwrap();
+        assert!(!v.ok, "one of two servers never answered");
+        assert!(StreamSession::flush_verdict(&p).is_none(), "fires once");
     }
 }
